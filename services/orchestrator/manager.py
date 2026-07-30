@@ -1,0 +1,221 @@
+"""Orchestrator 管理器：每个活跃会话一个 SessionRuntime。"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+
+from packages.config.settings import Settings
+from packages.contracts import events as ev
+from packages.contracts.enums import SessionState
+from packages.logging.logging import get_logger
+from packages.metrics.metrics import registry
+from services.liveact_worker.worker import LiveActWorker
+from services.speech.llm import ConversationMemory, LLMProvider, Persona
+from services.speech.stt import STTProvider
+from services.speech.vad import BaseVad, VadConfig, VadEvent, create_vad
+from services.voice.providers import TTSProvider
+
+logger = get_logger(__name__)
+
+EventSender = Callable[[ev.WsEventBase], Awaitable[None]]
+
+
+class SessionRuntime:
+    """单会话运行时：VAD → STT → Turn 任务编排 + generation 纪律。"""
+
+    def __init__(
+        self,
+        session_id: str,
+        snapshot: dict,
+        send: EventSender,
+        settings: Settings,
+        stt: STTProvider,
+        llm: LLMProvider,
+        tts: TTSProvider,
+        worker: LiveActWorker,
+    ) -> None:
+        self.session_id = session_id
+        self.snapshot = snapshot
+        self.send = send
+        self.settings = settings
+        self.stt = stt
+        self.llm = llm
+        self.tts = tts
+        self.worker = worker
+
+        self.state = SessionState.IDLE
+        self.turn_seq = 0
+        self.active_generation_id: str | None = None
+        self._turn_task: asyncio.Task | None = None
+        self._lock = asyncio.Lock()
+        self.memory = ConversationMemory()
+        self.persona = Persona(
+            **{
+                k: v
+                for k, v in (snapshot.get("persona_config") or {}).items()
+                if k in Persona.__dataclass_fields__
+            }
+        )
+        self.vad: BaseVad = create_vad(VadConfig(), self._on_vad_event, prefer_silero=False)
+        self._stt_started = False
+        self._closed = False
+
+    # ---- 入口 ----
+
+    async def start(self) -> None:
+        await self.send(
+            ev.SessionProfileSnapshot(
+                appearance_asset_id=self.snapshot["appearance_asset_id"],
+                voice_asset_id=self.snapshot["voice_asset_id"],
+            )
+        )
+        await self._set_state(SessionState.IDLE)
+
+    async def handle_pcm(self, pcm: bytes) -> None:
+        if self._closed:
+            return
+        if not self._stt_started:
+            await self.stt.start(self._on_transcript)
+            self._stt_started = True
+        self.vad.feed(pcm)
+        if self.vad._in_speech:
+            await self.stt.feed(pcm)
+
+    async def cancel(self) -> None:
+        """用户打断：当前 generation 失效 + 取消任务 + 切回 LISTENING（§10.4）。"""
+        async with self._lock:
+            await self._invalidate_generation(reason="user_interrupt")
+            await self._set_state(SessionState.INTERRUPTED)
+            await self._set_state(SessionState.LISTENING)
+
+    async def close(self) -> None:
+        self._closed = True
+        await self._invalidate_generation(reason="session_close")
+        await self.stt.close()
+        self.vad.reset()
+
+    # ---- VAD / STT 回调 ----
+
+    def _on_vad_event(self, event: VadEvent) -> None:
+        asyncio.get_event_loop().create_task(self._handle_vad_event(event))
+
+    async def _handle_vad_event(self, event: VadEvent) -> None:
+        if event is VadEvent.SPEECH_STARTED:
+            registry.observe_latency("interrupt_stop_ms", 0)  # 前端即时停止由客户端测量上报
+            if self.state in {SessionState.SPEAKING, SessionState.PREPARING, SessionState.READY}:
+                await self.cancel()  # 打断旧回答
+            await self._set_state(SessionState.LISTENING)
+        elif event is VadEvent.SPEECH_STOPPED:
+            await self.stt.finish()
+            await self._set_state(SessionState.ACKNOWLEDGING)
+
+    async def _on_transcript(self, text: str, is_final: bool) -> None:
+        if self._closed:
+            return
+        if not is_final:
+            await self.send(ev.TranscriptUserPartial(text=text))
+            return
+        await self.send(ev.TranscriptUserFinal(text=text))
+        self._stt_started = False
+        await self._launch_turn(text)
+
+    # ---- Turn 编排 ----
+
+    async def _launch_turn(self, user_text: str) -> None:
+        async with self._lock:
+            await self._invalidate_generation(reason="new_turn")
+            self.turn_seq += 1
+            turn_id = f"turn_{self.turn_seq:03d}"
+            # 新一轮的第一个 generation 在 turn 任务内逐段创建
+            self._turn_task = asyncio.create_task(self._run_turn(turn_id, user_text))
+
+    async def _run_turn(self, turn_id: str, user_text: str) -> None:
+        """LLM 分段 → 逐段 TTS → LiveAct → Mux → 校验 → 通知（每步校验 generation 有效性）。"""
+        from services.orchestrator.turn import SegmentMediaProducer
+
+        await self._set_state(SessionState.PREPARING, turn_id=turn_id)
+        producer = SegmentMediaProducer(self, turn_id)
+        try:
+            reply = await producer.run(user_text)
+        except asyncio.CancelledError:
+            logger.info("turn.cancelled", session=self.session_id, turn=turn_id)
+            return
+        except Exception as exc:
+            logger.exception("turn.failed", session=self.session_id, error=str(exc))
+            await self.send(ev.ErrorEvent(code="TURN_FAILED", message="本轮回答生成失败，请重试"))
+            await self._set_state(SessionState.ERROR, turn_id=turn_id)
+            await self._set_state(SessionState.IDLE, turn_id=turn_id)
+            return
+        logger.info("turn.done", session=self.session_id, turn=turn_id, reply_len=len(reply))
+
+    async def next_generation_id(self, segment_index: int) -> str:
+        async with self._lock:
+            generation_id = f"generation_{self.turn_seq:03d}_{segment_index:02d}"
+            self.active_generation_id = generation_id
+            return generation_id
+
+    def is_generation_active(self, generation_id: str) -> bool:
+        return not self._closed and self.active_generation_id == generation_id
+
+    async def _invalidate_generation(self, reason: str) -> None:
+        old = self.active_generation_id
+        self.active_generation_id = None
+        if old:
+            self.worker.request_cancel(old)
+            await self.send(ev.ResponseCancelled(generation_id=old))
+            registry.incr("generation_cancelled_total")
+        if self._turn_task and not self._turn_task.done():
+            self._turn_task.cancel()
+            self._turn_task = None
+        logger.info("generation.invalidated", session=self.session_id, generation=old, reason=reason)
+
+    async def _set_state(self, state: SessionState, turn_id: str | None = None) -> None:
+        self.state = state
+        await self.send(ev.StateChanged(state=state, turn_id=turn_id))
+
+
+class OrchestratorManager:
+    """进程内会话运行时注册表（MVP 单 API 进程；多进程时迁移 Redis 状态）。"""
+
+    def __init__(self, settings: Settings, worker: LiveActWorker) -> None:
+        self.settings = settings
+        self.worker = worker
+        self._runtimes: dict[str, SessionRuntime] = {}
+
+    def get(self, session_id: str) -> SessionRuntime | None:
+        return self._runtimes.get(session_id)
+
+    async def create(
+        self,
+        session_id: str,
+        snapshot: dict,
+        send: EventSender,
+        stt: STTProvider,
+        llm: LLMProvider,
+        tts: TTSProvider,
+    ) -> SessionRuntime:
+        runtime = SessionRuntime(
+            session_id=session_id,
+            snapshot=snapshot,
+            send=send,
+            settings=self.settings,
+            stt=stt,
+            llm=llm,
+            tts=tts,
+            worker=self.worker,
+        )
+        self._runtimes[session_id] = runtime
+        await runtime.start()
+        return runtime
+
+    async def remove(self, session_id: str) -> None:
+        runtime = self._runtimes.pop(session_id, None)
+        if runtime:
+            await runtime.close()
+
+    def media_dir(self, session_id: str, turn_id: str) -> Path:
+        path = self.settings.media_root_path / session_id / turn_id
+        path.mkdir(parents=True, exist_ok=True)
+        return path

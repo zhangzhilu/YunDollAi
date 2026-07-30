@@ -1,0 +1,22 @@
+# Stage 1 Report — 语音基础链路
+
+- Commit SHA:（见 git log）
+- Environment: conda yundoll / Python 3.12 / mock Providers（无外部密钥）
+- Commands executed: `pytest tests/unit -q`
+- Tests passed / failed:
+  - `test_segmenter.py` 6/6 通过（第一段 4-12 字、后续段 ≤30 字、硬上限断点、flush、中英混排不破坏自然句、无机械首句）
+  - `test_emotion.py` 5/5 通过（8 种固定情绪映射 TTS/LiveAct/微动作）
+  - `test_vad.py` 2/2 通过（speech_started/stopped 状态机、短促噪声不触发）
+  - `test_orchestrator.py` 3/3 通过（完整一轮产出通过音画校验的 MP4、取消后 generation 失效、旧结果不回流）
+- Assets imported / generated: 无
+- Default asset health: 不适用
+- Artifacts produced:
+  - `services/speech/`：vad.py（Silero + 能量回退）、stt.py（Mock/Remote Provider）、llm.py（OpenAI 兼容流式 + Mock + 人设/记忆）、segmenter.py、emotion.py、pipeline.py
+  - `packages/contracts/events.py` WS 事件契约；`packages/metrics/` 延迟指标
+- Performance metrics: llm_first_token_ms / first_segment_ms 埋点就绪（mock 环境无真实值）
+- Known limitations:
+  - 无 LLM/STT/TTS 真实密钥 → 10 轮真实对话验收无法执行（阻塞项 B3）
+  - Silero VAD 需 torch（speech env），API 开发环境用能量法回退
+- Blocking issues: B3 — 缺少 LLM/STT/TTS API 密钥（真实 10 轮对话验收 WAITING FOR USER）
+- Rollback status: mock Provider 全链路可回退，无破坏性变更
+- Decision: **PASS（链路代码与单元测试）+ WAITING FOR USER（真实 Provider 10 轮验收）**

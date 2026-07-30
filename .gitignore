@@ -1,0 +1,44 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# Node
+node_modules/
+apps/web/dist/
+apps/admin/dist/
+
+# Data (runtime artifacts — 资产与媒体不入库)
+data/**/*
+!data/**/.gitkeep
+third_party/SoulX-LiveAct/
+third_party/speech-to-speech/
+
+# Models
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.onnx
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Logs
+*.log

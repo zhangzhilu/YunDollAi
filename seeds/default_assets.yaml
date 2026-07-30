@@ -1,0 +1,38 @@
+# 系统默认资产 Seed 清单（开发占位版）
+#
+# ⚠️ 当前引用的是 scripts/generate_dev_assets.py 生成的合成占位资产，
+#    manifest 中 license_ref 标记为 synthetic-dev-placeholder。
+#    正式演示前必须替换为授权素材并重新生成 manifest（docs/asset-authoring.md）。
+#
+# 执行：make seed（幂等，可重复运行）
+
+appearances:
+  - asset_id: appearance_default_01
+    name: "小芸（合成占位形象）"
+    source_type: SYSTEM_DEFAULT
+    is_default: true
+    package_dir: seeds/assets/appearances/default_01
+    manifest: seeds/assets/appearances/default_01/manifest.yaml
+
+voices:
+  - asset_id: voice_default_01
+    name: "小芸·默认声（合成占位）"
+    source_type: SYSTEM_DEFAULT
+    is_default: true
+    provider: mock
+    provider_voice_id: mock_voice_default_01
+    language: zh-CN
+    tags: ["温柔", "默认", "合成占位"]
+    package_dir: seeds/assets/voices/default_01
+    sample_files: ["sample_01.wav"]
+  - asset_id: voice_fallback_01
+    name: "备用·低语声（合成占位）"
+    source_type: SYSTEM_PRESET
+    is_default: false
+    is_fallback: true
+    provider: mock
+    provider_voice_id: mock_voice_fallback_01
+    language: zh-CN
+    tags: ["备用", "合成占位"]
+    package_dir: seeds/assets/voices/fallback_01
+    sample_files: ["sample_01.wav"]

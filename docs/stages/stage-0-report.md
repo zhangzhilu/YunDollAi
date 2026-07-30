@@ -1,0 +1,21 @@
+# Stage 0 Report — 硬件、版本与授权锁定
+
+- Commit SHA:（见 git log，阶段提交点）
+- Environment: Ubuntu 22.04.5 LTS / RTX 5090 32GB（驱动 595.80, CUDA 13.2）/ 14 核（容器视图）/ 64GB RAM / 97GB 可用磁盘 / Python 3.12 (conda yundoll) / Node v20.5.0
+- Commands executed: `python3 scripts/doctor.py`（结果：docs/stages/stage-0-env.json）；`git clone` 两个第三方仓库并锁定 SHA
+- Tests passed / failed: 本阶段无代码测试（环境检查即交付物）
+- Assets imported / generated: 无（阶段2 导入默认资产）
+- Default asset health: 未导入
+- Artifacts produced:
+  - 项目骨架（apps/services/packages/seeds/infra/tests/docs，AGENTS.md，README.md，.env.example，Makefile，pyproject.toml）
+  - `third_party/LOCKS.md`：speech-to-speech `c49a249`（Apache-2.0）；SoulX-LiveAct `ac8579b`（⚠️ 无 LICENSE）；OpenCV Haar 模型 vendored（4.10.0, Apache-2.0）
+  - `docs/stages/stage-0-env.json`
+- Performance metrics: 不适用
+- Known limitations:
+  - RAM 64GB < 方案最低 128GB（doctor 报 BLOCKING）；磁盘 97GB < 建议 900GB（WARN）
+  - Docker 未安装（开发模式直接运行；部署前需安装）
+- Blocking issues:
+  - **B1（许可证）**：SoulX-LiveAct 仓库无 LICENSE 文件，模型权重协议待核验 → 阻塞阶段5之后的对外演示，须取得明确授权（停止规则：许可证不明确必须停止并报告）
+  - **B2（硬件）**：内存/磁盘低于方案最低要求 → 阶段5 官方 FP8 基准存在失败风险
+- Rollback status: 全部为新文件，无回退需求
+- Decision: **PASS（代码与锁定交付完成）+ WAITING FOR USER（B1/B2 两项须用户决策：扩容/授权确认）**

@@ -1,0 +1,160 @@
+"""单轮媒体生产：分段 → TTS → LiveAct → Mux → ffprobe → 通知（§7.3、§9）。
+
+每个 segment 都是独立 generation；任何步骤前都校验 generation 仍有效，
+旧 generation 的媒体立即删除，严禁发送给浏览器（§10.4）。
+"""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from packages.contracts import events as ev
+from packages.contracts.enums import SessionState
+from packages.contracts.errors import AppError
+from packages.logging.logging import get_logger
+from packages.metrics.metrics import registry
+from services.liveact_worker.worker import LiveActJob
+from services.media.mux import mux_response
+from services.media.validate import MediaValidationError, validate_media
+from services.speech.emotion import EmotionPlanner
+from services.speech.pipeline import TurnPipeline
+
+if TYPE_CHECKING:
+    from services.orchestrator.manager import SessionRuntime
+
+logger = get_logger(__name__)
+
+
+class SegmentMediaProducer:
+    def __init__(self, runtime: SessionRuntime, turn_id: str) -> None:
+        self.runtime = runtime
+        self.turn_id = turn_id
+        self.segment_index = 0
+        self.emotion_planner = EmotionPlanner()
+
+    async def run(self, user_text: str) -> str:
+        rt = self.runtime
+        pipeline = TurnPipeline(llm=rt.llm, persona=rt.persona, memory=rt.memory)
+
+        async def on_segment(plan) -> None:
+            await rt.send(ev.TranscriptAssistant(text=plan.reply, emotion=plan.emotion))
+            await self._produce_segment(plan)
+
+        reply = await pipeline.run(
+            user_text,
+            on_segment,
+            should_continue=lambda: rt.active_generation_id is None or not rt._closed,
+        )
+        if not rt._closed:
+            await rt._set_state(SessionState.IDLE, turn_id=self.turn_id)
+        return reply
+
+    async def _produce_segment(self, plan) -> None:
+        """一个短句的完整媒体链；每步之间都校验 generation 有效性。"""
+        rt = self.runtime
+        self.segment_index += 1
+        generation_id = await rt.next_generation_id(self.segment_index)
+        out_dir = rt.settings.media_root_path / rt.session_id / self.turn_id
+        out_dir.mkdir(parents=True, exist_ok=True)
+        started = time.perf_counter()
+
+        try:
+            # 1) TTS（会话快照锁定的声音）
+            audio = await self._synthesize(plan, generation_id)
+            if not rt.is_generation_active(generation_id):
+                return self._cleanup(generation_id, audio.wav_path)
+
+            # 2) LiveAct（会话快照锁定的 reference_image + 同一份 WAV）
+            job = LiveActJob(
+                reference_image=Path(rt.snapshot["reference_image_path"]),
+                tts_wav=audio.wav_path,
+                prompt=self.emotion_planner.liveact_prompt(plan),
+                session_id=rt.session_id,
+                turn_id=self.turn_id,
+                generation_id=generation_id,
+                out_dir=out_dir,
+                timeout_s=rt.settings.liveact_job_timeout_seconds,
+                precision=rt.settings.liveact_precision,
+            )
+            result = await rt.worker.generate(job)
+            if result.status != "success" or result.video_no_audio is None:
+                if result.status == "cancelled":
+                    return
+                logger.warning(
+                    "liveact.failed", generation=generation_id, status=result.status, error=result.error_code
+                )
+                return
+            if not rt.is_generation_active(generation_id):
+                return self._cleanup(generation_id, result.video_no_audio)
+            registry.observe_latency("liveact_ms", result.metrics.get("liveact_ms", 0))
+
+            # 3) Mux：同一份 TTS WAV + 无声视频 → MP4（PTS 从 0）
+            t0 = time.perf_counter()
+            response_mp4 = out_dir / f"response_{self.segment_index:02d}.mp4"
+            await mux_response(result.video_no_audio, audio.wav_path, response_mp4)
+            registry.observe_latency("mux_ms", (time.perf_counter() - t0) * 1000)
+
+            # 4) ffprobe 校验（≤100ms，失败不得发送）
+            t0 = time.perf_counter()
+            try:
+                report = await validate_media(response_mp4, expected_fps=float(rt.settings.liveact_fps))
+            except MediaValidationError as exc:
+                logger.error("media.validate.failed", generation=generation_id, errors=exc.report.errors)
+                response_mp4.unlink(missing_ok=True)
+                return
+            registry.observe_latency("validate_ms", (time.perf_counter() - t0) * 1000)
+
+            # 5) 最终校验 generation 后通知浏览器
+            if not rt.is_generation_active(generation_id):
+                return self._cleanup(generation_id, response_mp4)
+            await rt._set_state(SessionState.SPEAKING, turn_id=self.turn_id)
+            await rt.send(
+                ev.ResponseVideoReady(
+                    generation_id=generation_id,
+                    turn_id=self.turn_id,
+                    url=f"/media/{rt.session_id}/{self.turn_id}/{response_mp4.name}",
+                    duration_ms=int(report.duration_audio_ms),
+                    emotion=plan.emotion,
+                )
+            )
+            logger.info(
+                "segment.ready",
+                generation=generation_id,
+                total_ms=(time.perf_counter() - started) * 1000,
+                duration_ms=report.duration_audio_ms,
+            )
+        except AppError as exc:
+            logger.warning("segment.app_error", generation=generation_id, code=exc.code.value)
+        except Exception:
+            logger.exception("segment.failed", generation=generation_id)
+            raise
+
+    async def _synthesize(self, plan, generation_id: str):
+        """TTS 失败回退：允许时使用备用默认声音并显式提示（禁止静默换声）。"""
+        rt = self.runtime
+        voice_id = rt.snapshot.get("provider_voice_id") or "mock_voice_default_01"
+        try:
+            return await rt.tts.synthesize(plan.reply, voice_id, plan.emotion.value, generation_id)
+        except Exception as exc:
+            if not rt.settings.allow_custom_voice_fallback:
+                raise
+            logger.warning("tts.fallback", generation=generation_id, error=str(exc))
+            await rt.send(
+                ev.AssetFallback(
+                    asset_type="voice",
+                    from_asset_id=rt.snapshot["voice_asset_id"],
+                    to_asset_id=rt.settings.system_fallback_voice_id,
+                    reason="provider_unavailable",
+                )
+            )
+            return await rt.tts.synthesize(
+                plan.reply, "mock_voice_fallback_01", plan.emotion.value, generation_id
+            )
+
+    def _cleanup(self, generation_id: str, *paths: Path) -> None:
+        """旧 generation 媒体立即删除，严禁回流（§10.4）。"""
+        for path in paths:
+            path.unlink(missing_ok=True)
+        logger.info("generation.discarded", generation=generation_id)

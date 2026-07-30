@@ -1,0 +1,69 @@
+{
+  "checks": [
+    {
+      "name": "os",
+      "status": "pass",
+      "detail": "PRETTY_NAME=\"Ubuntu 22.04.5 LTS\""
+    },
+    {
+      "name": "gpu",
+      "status": "pass",
+      "detail": "NVIDIA GeForce RTX 5090, 显存 32GB, 驱动 595.80"
+    },
+    {
+      "name": "cpu",
+      "status": "warn",
+      "detail": "14 核（Block Offload 对 CPU/内存带宽敏感，建议 ≥16 核）"
+    },
+    {
+      "name": "ram",
+      "status": "blocking",
+      "detail": "64GB < 最低 128GB：LiveAct 消费级路径依赖 CPU 模型卸载，内存不足将导致官方 FP8 基准无法运行（阶段5阻塞）"
+    },
+    {
+      "name": "disk",
+      "status": "warn",
+      "detail": "根分区可用 97GB < 建议 900GB：18B 模型权重 + 媒体缓存可能放不下，建议挂载独立模型盘并设置 LIVEACT_MODEL_PATH"
+    },
+    {
+      "name": "bin:ffmpeg",
+      "status": "blocking",
+      "detail": "未找到 ffmpeg"
+    },
+    {
+      "name": "bin:ffprobe",
+      "status": "blocking",
+      "detail": "未找到 ffprobe"
+    },
+    {
+      "name": "bin:sox",
+      "status": "blocking",
+      "detail": "未找到 sox"
+    },
+    {
+      "name": "bin:redis-server",
+      "status": "blocking",
+      "detail": "未找到 redis-server"
+    },
+    {
+      "name": "bin:git",
+      "status": "pass",
+      "detail": "/usr/bin/git"
+    },
+    {
+      "name": "bin:node",
+      "status": "pass",
+      "detail": "/usr/local/bin/node"
+    },
+    {
+      "name": "bin:npm",
+      "status": "pass",
+      "detail": "/usr/local/bin/npm"
+    },
+    {
+      "name": "bin:docker",
+      "status": "warn",
+      "detail": "未找到 docker"
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+# Stage 2 Report — 默认角色与资产目录
+
+- Commit SHA:（见 git log）
+- Environment: conda yundoll / Python 3.12 / SQLite(aiosqlite) / 合成占位默认资产
+- Commands executed: `python scripts/generate_dev_assets.py`、`pytest tests/integration tests/media_sync -q`
+- Tests passed / failed: 34 passed / 0 failed（2 skipped：Haar 对合成脸不敏感项）
+  - 空库 Seed → 默认人物/声音 READY，健康检查通过 ✓
+  - Seed 重复执行幂等（版本不递增、默认仍唯一）✓
+  - 默认文件缺失 → 健康检查 not_ready ✓
+  - 首次登录自动绑定默认角色 ✓
+  - 目录可见性（系统 READY+PUBLISHED / 私有隔离）✓
+  - 原子选择成功 + 一项失败整体回滚 ✓
+  - 活跃会话写 pending、下一会话应用 ✓
+  - 管理员下架不影响已开始会话快照；普通用户不可再选 ✓
+  - 单活跃会话限制 ✓
+  - 音画同步：PTS=0、时长差 ≤100ms、H.264/AAC、坏文件/无音轨/大漂移拒绝 ✓
+- Assets imported / generated:
+  - 合成默认人物 appearance_default_01（416×720/512×512/缩略图/4 类状态素材/说话预览，均通过 ffprobe 抽查）
+  - 默认声音 voice_default_01 + 备用 voice_fallback_01（mock Provider，合成试听）
+  - ⚠️ 全部为程序化合成占位资产（画面带 SYNTHETIC 水印），正式演示前必须替换为授权素材（阻塞项 B4）
+- Default asset health: ready（/api/v1/health/default-assets）
+- Artifacts produced:
+  - `services/api/`：models.py（14 表）、auth（Argon2+JWT）、catalog、profiles、sessions、health、seed、admin、fileserver
+  - `packages/database`、`packages/asset_manifest`；`seeds/default_assets.yaml`；`scripts/generate_dev_assets.py`
+- Performance metrics: 不适用（功能门禁阶段）
+- Known limitations:
+  - Alembic 迁移脚本未生成（开发用 create_all；部署前补）
+  - 媒体 URL 开发模式直接静态挂载，生产需会话签名（docs/deployment.md §5）
+- Blocking issues: B4 — 缺少授权默认/预置素材（合成占位资产不得用于正式演示）
+- Rollback status: Seed 幂等可重复；资产版本化，可回到 v1
+- Decision: **PASS（功能门禁全部通过，使用明确标注的合成占位资产）+ WAITING FOR USER（授权素材替换）**
