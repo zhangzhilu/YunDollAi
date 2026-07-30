@@ -1,0 +1,29 @@
+# Stage 3 Report — 网页与选择业务
+
+- Commit SHA:（见 git log）
+- Environment: conda yundoll / Python 3.12 / Node v20.5.0 / Vite 5.4.21 / mock Providers / SQLite
+- Commands executed: `npm install`（npmmirror registry）、`npm run build`、`make seed`、`uvicorn services.api.main:app`、`make test`、`make test-media`、活链路冒烟脚本（8 项）
+- Tests passed / failed: 34 passed / 0 failed（2 skipped，同阶段2基线，回归无破坏）
+  - 活链路冒烟 8/8 通过：
+    - 注册 ✓ / 首登自动绑定默认角色 ✓ / 目录可见（默认+备用声音）✓
+    - 创建会话（快照锁定）✓
+    - **活跃会话写 pending 且当前会话快照不变 ✓（门禁）**
+    - WS 连接 + 事件下发（session.profile.snapshot / state.changed）✓
+    - **下一会话应用 pending ✓（门禁）**
+    - **原子选择回滚（不存在声音→整体失败，原选择不动）✓（门禁）**
+  - 前端 `tsc -b && vite build` 零错误（44 模块，gzip 59KB）
+  - Vite 开发服务器：页面 200、`/api` 代理 200、`/ws` 代理到达后端（假 token 正确返回 403）
+  - 修复：前端 profiles 路径 `/api/v1/profiles` → 实际挂载 `/api/v1/me/character-profile`（2 处）
+- Assets imported / generated: 无新增（沿用阶段2合成占位资产）
+- Default asset health: ready（/api/v1/health：api/liveact/catalog/default_* 全 ready；speech degraded = Silero 缺 torch 走能量 VAD 回退，阶段1已知限制）
+- Artifacts produced:
+  - `apps/web`（19 文件）：main.tsx / App.tsx（路由+登录守卫）/ LoginPage / ChatPage（全屏沉浸布局：视频满屏+浮动控件，已与用户对齐）/ LibraryPage（卡片网格：形象网格+声音列表+试听+原子选择，已与用户对齐）/ SettingsPage（当前角色+系统健康+登出）/ DualPlayer（A 状态素材循环 + B 回答视频 canplay 后切换 + 打断立即闭嘴）/ Subtitles / MicCapture（AudioWorklet 16kHz PCM）/ SessionSocket（退避重连）/ FrontendStateMachine（非法迁移拒绝）/ styles.css（暗色移动优先）
+  - `apps/web/dist` 生产构建产物
+- Performance metrics: 不适用（功能门禁阶段）；构建 1.3s
+- Known limitations:
+  - 桌面/手机真实麦克风验证需 HTTPS + 真机（getUserMedia 安全上下文限制），代码就绪未实测 → 阶段8 验收
+  - 真实对话演示需 LLM/TTS/STT 密钥（B3），当前 mock 链路可演示界面与会话流转
+  - `apps/admin` 管理页未开始（不阻塞用户端演示）
+- Blocking issues: B3（Provider 密钥）、B4（授权素材）同前
+- Rollback status: 前端纯新增目录，后端仅冒烟数据；`git revert` 即可回退
+- Decision: **PASS（代码门禁全部通过）+ WAITING FOR USER（真机麦克风与真实 Provider 对话验收）**

@@ -1,0 +1,120 @@
+// 双播放器（§10.3）：Player A 状态素材循环，Player B 动态回答
+// 规则：canplay 后才切换；淡化 80-120ms；ended 切回 A 并释放 URL；
+// 用户发声立即 pause B、currentTime=0、切回 LISTENING。
+
+import { useEffect, useRef } from "react";
+import type { SessionState } from "../api/types";
+
+const CROSSFADE_MS = 100;
+
+interface DualPlayerProps {
+  stateMedia: Record<string, string>; // idle/listening/acknowledging/error_fallback → URL
+  state: SessionState;
+  responseUrl: string | null; // response.video.ready 的 URL
+  onResponseEnded: () => void;
+  onReady: () => void; // Player B canplay（向状态机报告 READY）
+}
+
+function stateToMediaKey(state: SessionState): string {
+  switch (state) {
+    case "LISTENING":
+      return "listening";
+    case "ACKNOWLEDGING":
+    case "PREPARING":
+    case "READY":
+      return "acknowledging";
+    case "ERROR":
+      return "error_fallback";
+    default:
+      return "idle";
+  }
+}
+
+export function DualPlayer({ stateMedia, state, responseUrl, onResponseEnded, onReady }: DualPlayerProps) {
+  const playerARef = useRef<HTMLVideoElement>(null);
+  const playerBRef = useRef<HTMLVideoElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const showingBRef = useRef(false);
+
+  // Player A：按状态切换状态素材（闭嘴/中性帧附近切换由素材本身保证）
+  useEffect(() => {
+    const playerA = playerARef.current;
+    if (!playerA) return;
+    const key = stateToMediaKey(state);
+    const url = stateMedia[key] ?? stateMedia["idle"];
+    if (url && !playerA.src.endsWith(url)) {
+      playerA.src = url;
+      playerA.loop = true;
+      void playerA.play().catch(() => undefined);
+    }
+    // 用户发声（LISTENING 且正在播放 B）→ 立即停止 B（§10.3）
+    if (state === "LISTENING" && showingBRef.current) {
+      hidePlayerB();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, stateMedia]);
+
+  // Player B：收到 URL 后 preload=auto，等待 canplay
+  useEffect(() => {
+    const playerB = playerBRef.current;
+    if (!playerB || !responseUrl) return;
+    playerB.preload = "auto";
+    playerB.src = responseUrl;
+    const handleCanPlay = () => {
+      onReady(); // 报告 READY
+      showPlayerB();
+    };
+    const handleEnded = () => {
+      hidePlayerB();
+      onResponseEnded();
+      if (playerB.src.startsWith("blob:")) URL.revokeObjectURL(playerB.src);
+      playerB.removeAttribute("src");
+      playerB.load();
+    };
+    playerB.addEventListener("canplay", handleCanPlay, { once: true });
+    playerB.addEventListener("ended", handleEnded, { once: true });
+    playerB.load();
+    return () => {
+      playerB.removeEventListener("canplay", handleCanPlay);
+      playerB.removeEventListener("ended", handleEnded);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [responseUrl]);
+
+  function showPlayerB() {
+    const playerA = playerARef.current;
+    const playerB = playerBRef.current;
+    if (!playerA || !playerB) return;
+    showingBRef.current = true;
+    playerB.style.opacity = "1";
+    void playerB.play().catch(() => undefined);
+    window.setTimeout(() => {
+      playerA.pause();
+    }, CROSSFADE_MS);
+  }
+
+  function hidePlayerB() {
+    const playerA = playerARef.current;
+    const playerB = playerBRef.current;
+    if (!playerA || !playerB) return;
+    showingBRef.current = false;
+    // 立即闭嘴：pause + currentTime=0（§10.3 打断动作）
+    playerB.pause();
+    playerB.currentTime = 0;
+    playerB.muted = true;
+    playerB.style.opacity = "0";
+    void playerA.play().catch(() => undefined);
+  }
+
+  return (
+    <div ref={containerRef} className="dual-player">
+      <video ref={playerARef} className="player player-a" muted playsInline autoPlay loop />
+      <video ref={playerBRef} className="player player-b" playsInline />
+      <style>{`
+        .dual-player { position: relative; width: 100%; height: 100%; background: #14101c; overflow: hidden; }
+        .player { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: opacity ${CROSSFADE_MS}ms ease; }
+        .player-b { opacity: 0; }
+      `}</style>
+    </div>
+  );
+}

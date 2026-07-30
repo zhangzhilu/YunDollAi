@@ -1,0 +1,87 @@
+// API 类型：与 packages/contracts 一一对应（改名必须双侧同步）
+
+export type AssetSourceType = "SYSTEM_DEFAULT" | "SYSTEM_PRESET" | "USER_CUSTOM" | "USER_CLONE" | "USER_DESIGN";
+export type AssetStatus =
+  | "DRAFT" | "VALIDATING" | "NORMALIZING" | "PROVISIONING" | "PROCESSING"
+  | "PREVIEW_READY" | "READY" | "FAILED" | "UNPUBLISHED" | "DELETE_PENDING" | "DELETED";
+export type SessionState =
+  | "OFFLINE" | "WARMING_UP" | "IDLE" | "LISTENING" | "ACKNOWLEDGING"
+  | "PREPARING" | "READY" | "SPEAKING" | "INTERRUPTED" | "ERROR";
+
+export interface TokenPair {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+  expires_in: number;
+}
+
+export interface AppearanceSummary {
+  appearance_asset_id: string;
+  name: string;
+  source_type: AssetSourceType;
+  status: AssetStatus;
+  version: number;
+  is_default: boolean;
+  thumbnail_url: string | null;
+  preview_url: string | null;
+}
+
+export interface AppearanceDetail extends AppearanceSummary {
+  state_media: Record<string, string>;
+  error_code: string | null;
+  progress: number | null;
+}
+
+export interface VoiceSummary {
+  voice_asset_id: string;
+  name: string;
+  source_type: AssetSourceType;
+  status: AssetStatus;
+  version: number;
+  is_default: boolean;
+  provider: string | null;
+  language: string;
+  tags: string[];
+  preview_url: string | null;
+}
+
+export interface CharacterProfile {
+  profile_id: string;
+  user_id: string;
+  appearance_asset_id: string;
+  appearance_version: number;
+  voice_asset_id: string;
+  voice_version: number;
+  persona_version: number;
+  pending_profile: {
+    appearance_asset_id: string;
+    appearance_version: number;
+    voice_asset_id: string;
+    voice_version: number;
+  } | null;
+}
+
+export interface SessionOut {
+  session_id: string;
+  state: SessionState;
+  active_generation_id: string | null;
+  snapshot: Record<string, unknown>;
+}
+
+export interface ApiError {
+  error: { code: string; message: string; detail: Record<string, unknown> };
+}
+
+// ---- WS 事件（与 packages/contracts/events.py 对应）----
+
+export type ServerEvent =
+  | { type: "state.changed"; state: SessionState; turn_id?: string }
+  | { type: "session.profile.snapshot"; appearance_asset_id: string; voice_asset_id: string }
+  | { type: "transcript.user.partial"; text: string }
+  | { type: "transcript.user.final"; text: string }
+  | { type: "transcript.assistant"; text: string; emotion: string }
+  | { type: "response.video.ready"; generation_id: string; turn_id: string; url: string; duration_ms: number; emotion: string }
+  | { type: "asset.processing.progress"; asset_type: string; asset_id: string; state: string; progress: number }
+  | { type: "response.cancelled"; generation_id: string }
+  | { type: "asset.fallback"; asset_type: string; from_asset_id: string; to_asset_id: string; reason: string }
+  | { type: "error"; code: string; message: string };
