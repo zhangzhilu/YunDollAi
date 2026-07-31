@@ -27,6 +27,13 @@ async def lifespan(app: FastAPI):
     missing = settings.validate_provider_keys()
     if missing:
         logger.warning("provider.keys.missing", keys=missing, note="阻塞项见 docs/implementation-plan.md")
+    # LiveAct Worker 启动即预热：mock 模式立即 ready；真实模式加载模型（阶段5 前响亮失败，
+    # 避免会话建立后才报"Worker 未预热"）。健康检查据此反映 warming_up/ready。
+    from services.api.sessions.ws import get_manager
+
+    manager = get_manager()
+    await manager.worker.warmup()
+    logger.info("liveact.warmed_up", mock=settings.liveact_mock)
     yield
 
 

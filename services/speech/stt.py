@@ -101,7 +101,8 @@ class RemoteSTTProvider(STTProvider):
         async with httpx.AsyncClient(base_url=self.config.base_url, timeout=30) as client:
             resp = await client.post(
                 "/v1/audio/transcriptions",
-                headers={"Authorization": f"Bearer {self.config.api_key}"},
+                # 本地微服务免密钥：空 key 不发 Authorization（httpx 拒绝非法空 Bearer）
+                headers={"Authorization": f"Bearer {self.config.api_key}"} if self.config.api_key else {},
                 files={"file": ("audio.wav", wav_buf.getvalue(), "audio/wav")},
                 data={"language": self.config.language},
             )

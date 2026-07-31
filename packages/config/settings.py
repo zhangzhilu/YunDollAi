@@ -105,18 +105,19 @@ class Settings(BaseSettings):
         missing: list[str] = []
         if not self.llm_api_key:
             missing.append("LLM_API_KEY")
-        if self.tts_provider != "mock" and not self.tts_api_key and not _is_loopback(self.tts_base_url):
+        if self.tts_provider != "mock" and not self.tts_api_key and not is_loopback_url(self.tts_base_url):
             missing.append("TTS_API_KEY")
         if (
             self.stt_provider not in {"mock", "paraformer-local"}
             and not self.stt_api_key
-            and not _is_loopback(self.stt_base_url)
+            and not is_loopback_url(self.stt_base_url)
         ):
             missing.append("STT_API_KEY")
         return missing
 
 
-def _is_loopback(url: str) -> bool:
+def is_loopback_url(url: str) -> bool:
+    """本地微服务（如 Qwen3-ASR/Qwen3-TTS）不做鉴权，免密钥。"""
     return url.startswith(("http://127.0.0.1", "http://localhost", "https://127.0.0.1", "https://localhost"))
 
 

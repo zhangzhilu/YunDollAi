@@ -196,7 +196,9 @@ class RemoteTTSProvider(TTSProvider):
     }
 
     def __init__(self, base_url: str, api_key: str, model: str, work_dir: Path) -> None:
-        if not api_key:
+        from packages.config.settings import is_loopback_url
+
+        if not api_key and not is_loopback_url(base_url):
             raise AppError(ErrorCode.PROVIDER_UNAVAILABLE, "TTS_API_KEY 未配置（阻塞项 B3）", http_status=503)
         self.base_url = base_url
         self.api_key = api_key
@@ -208,7 +210,9 @@ class RemoteTTSProvider(TTSProvider):
 
         try:
             async with httpx.AsyncClient(base_url=self.base_url, timeout=10) as client:
-                resp = await client.get("/v1/models", headers={"Authorization": f"Bearer {self.api_key}"})
+                # 本地微服务免密钥：空 key 不发 Authorization（httpx 拒绝非法空 Bearer）
+                headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+                resp = await client.get("/v1/models", headers=headers)
             return ProviderHealth(ok=resp.status_code == 200, detail=f"HTTP {resp.status_code}")
         except Exception as exc:
             return ProviderHealth(ok=False, detail=str(exc))
@@ -235,7 +239,7 @@ class RemoteTTSProvider(TTSProvider):
         async with httpx.AsyncClient(base_url=self.base_url, timeout=60) as client:
             resp = await client.post(
                 "/v1/audio/speech",
-                headers={"Authorization": f"Bearer {self.api_key}"},
+                headers={"Authorization": f"Bearer {self.api_key}"} if self.api_key else {},
                 json={"model": self.model, "voice": voice_id, "input": text, "response_format": "wav"},
             )
             resp.raise_for_status()
