@@ -33,13 +33,18 @@
 | --- | --- | --- | --- |
 | SoulX-LiveAct (18B: 14B Wan2.1 + 4B audio) | https://huggingface.co/Soul-AILab/LiveAct （魔搭镜像：https://modelscope.cn/models/Soul-AILab/LiveAct ） | HF 模型卡片标注 Apache-2.0（2026-07-29 核实，见 issue #13 评论） | ✅ 已下载（魔搭，`data/models/LiveAct/`） |
 | chinese-wav2vec2-base | https://huggingface.co/TencentGameMate/chinese-wav2vec2-base （魔搭镜像同名） | 待核验（HF 模型卡片） | ✅ 已下载（魔搭，`data/models/chinese-wav2vec2-base/`） |
+| Practical-RIFE v4.26（flownet.pkl） | https://huggingface.co/hzwer/RIFE （GitHub: hzwer/Practical-RIFE；LightX2V `tools/download_rife.py` 内置同一地址） | MIT | ✅ 已下载（`data/models/RIFE/v4.26/flownet.pkl`，24,636,301 B，198/198 键带 `module.` 前缀，与 LightX2V RIFEWrapper 的 convert(rank=-1) 匹配） |
 | Qwen3-TTS（可选本地 TTS） | https://github.com/QwenLM/Qwen3-TTS | 待核验 | 未引入 |
 
-## ⚠️ 许可证风险（阶段0 发现，阻塞阶段5及对外演示）
+## 服务化封装（阶段 5.4，`services/liveact_worker/server.py` 对 generate.py@ac8579b 的移植偏离）
+
+推理循环移植到常驻 HTTP 服务（third_party 不打补丁），偏离点：① 每 job 清零 KV cache（上游跨 input_json 条目复用脏 KV）；② 块边界广播检查点（取消/超时双 rank 同步退出）；③ 仅 rank0 写盘（上游双 rank 重复写同一 mp4）；④ 输出无声视频（音频由上层 mux）；⑤ 同参考图 CLIP/VAE 编码缓存；⑥ **出帧在 GPU 上归一化到 uint8**——torchrun 强制 `OMP_NUM_THREADS=1`，上游 `(videos+1)/2` CPU bf16 逐元素运算是单线程模拟（实测 6s 视频 ~30s），GPU 归一化 + imageio uint8 直写后后处理 <3s；⑦ 导出绕开 diffusers `export_to_video`（其内部 `frame*255` 假定 float 输入，uint8 会回绕），用 imageio.get_writer 直写。
+
+## ⚠️ 许可证风险（阶段0 发现）
 
 1. **SoulX-LiveAct 代码仓库未附带 LICENSE 文件**（截至锁定 Commit `ac8579b`）。在作者明确授权条款前，代码使用权属不明确；**模型权重 HF 卡片已核实标注 Apache-2.0**。
-2. 实施约束（《数字人女友项目V1.0》停止规则）：**许可证不明确时必须停止并报告**。因此阶段 5（官方基准）之后的对外发布/商用演示，必须先取得 SoulX-LiveAct 代码的明确授权条款。
-3. 行动项进展（2026-07-31）：GitHub issue [#13](https://github.com/Soul-AILab/SoulX-LiveAct/issues/13) 已于 2026-07-29 追问（仓库无 LICENSE、HF 卡片 Apache-2.0、请求补 LICENSE 文件），**官方未回复，issue 仍 open**。本地研发继续，阶段 8 公网发布前必须拿到结论。
+2. ~~实施约束（《数字人女友项目V1.0》停止规则）：许可证不明确时必须停止并报告。~~ **2026-07-31 用户拍板解除（B1）**：仓库私有、用途限定个人本地研发/学习/性能测试/个人 Demo，不构成阻塞；若未来转公开发布再复核（详见 docs/implementation-plan.md「已解除」）。
+3. 行动项进展（2026-07-31）：GitHub issue [#13](https://github.com/Soul-AILab/SoulX-LiveAct/issues/13) 已于 2026-07-29 追问，**官方未回复，issue 仍 open，仓库根目录仍无 LICENSE**。
 
 ## 官方基准参数（锁定 Commit `ac8579b` 的 README，单卡 RTX 5090 FP8 路径）
 

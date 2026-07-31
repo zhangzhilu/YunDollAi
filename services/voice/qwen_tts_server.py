@@ -33,6 +33,8 @@ MODEL_PATH = os.environ.get(
     "QWEN_TTS_MODEL_PATH",
     str(Path(__file__).resolve().parents[2] / "data" / "models" / "Qwen3-TTS-12Hz-1.7B-CustomVoice"),
 )
+# 双卡共存：TTS 钉 GPU1，GPU0 留给 ASR（LiveAct 双卡 SP 占满两卡各 ~25GB，见阶段5 定稿）
+CUDA_DEVICE = os.environ.get("QWEN_TTS_CUDA_DEVICE", "cuda:0")
 HOST = os.environ.get("TTS_HOST", "127.0.0.1")
 PORT = int(os.environ.get("TTS_PORT", "10097"))
 DEFAULT_SPEAKER = os.environ.get("QWEN_TTS_DEFAULT_SPEAKER", "Serena")  # 温柔年轻女声，贴合小芸人设
@@ -51,7 +53,7 @@ def get_model():
         _model = Qwen3TTSModel.from_pretrained(
             MODEL_PATH,
             dtype=torch.bfloat16,
-            device_map="cuda:0",
+            device_map=CUDA_DEVICE,
         )
     return _model
 

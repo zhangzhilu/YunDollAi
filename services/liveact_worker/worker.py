@@ -1,7 +1,8 @@
-"""LiveAct Worker：单任务 GPU 推理封装（§8.2、§8.3）。
+"""LiveAct Worker：Avatar 出片任务封装（§8.2、§8.3）。
 
-真实模式通过子进程调用官方 generate.py（锁定 Commit），输入 JSON 任务文件；
-mock 模式生成与目标规格一致的占位无声视频（dev/test 专用，禁止冒充真实生成）。
+真实模式经 HTTP 调用常驻 liveact_server（127.0.0.1 端口模式，模型常驻 +
+启动预热，禁止按请求冷启动）；mock 模式生成与目标规格一致的占位无声视频
+（dev/test 专用，禁止冒充真实生成）。
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ class LiveActWorker:
         self.settings = settings
         self._lock = asyncio.Lock()
         self._cancel_flags: dict[str, asyncio.Event] = {}
+        self._background_tasks: set[asyncio.Task] = set()
         self._warmed_up = False
 
     @property
@@ -64,15 +66,55 @@ class LiveActWorker:
         self._write_heartbeat()
 
     async def _real_warmup(self) -> None:
-        # 真实模式：启动常驻子进程并执行固定测试音频预热（阶段5 接官方基准后完成）
-        raise NotImplementedError(
-            "真实 LiveAct Worker 需先通过阶段5 官方 FP8 基准（见 docs/benchmarking.md）"
+        """轮询常驻服务 /health 直到 ready（模型装载 + torch.compile 预热需数分钟）。"""
+        import httpx
+
+        url = f"{self.settings.liveact_server_url}/health"
+        deadline = time.perf_counter() + self.settings.liveact_warmup_timeout_seconds
+        last = "unreachable"
+        async with httpx.AsyncClient(timeout=10) as client:
+            while time.perf_counter() < deadline:
+                try:
+                    resp = await client.get(url)
+                    state = resp.json().get("status", "unknown")
+                    last = f"{state} {resp.json().get('error', '')}".strip()
+                    if state in ("ready", "busy"):  # busy = 服务已就绪仅任务在跑
+                        logger.info("liveact.server.ready", url=url)
+                        return
+                    if state == "error":
+                        raise AppError(ErrorCode.INTERNAL, f"LiveAct 服务装载失败: {last}", http_status=503)
+                except httpx.HTTPError:
+                    last = "unreachable"
+                await asyncio.sleep(self.settings.liveact_warmup_poll_seconds)
+        raise AppError(
+            ErrorCode.INTERNAL,
+            f"LiveAct 服务预热超时（{self.settings.liveact_warmup_timeout_seconds}s）: {last}",
+            http_status=503,
         )
 
     def request_cancel(self, generation_id: str) -> None:
         flag = self._cancel_flags.get(generation_id)
         if flag:
             flag.set()
+        if not self.settings.liveact_mock:
+            try:  # 通知常驻服务取消（块边界生效）；网络失败不影响本地取消语义
+                loop = asyncio.get_running_loop()
+                task = loop.create_task(self._post_cancel(generation_id))
+                self._background_tasks.add(task)
+                task.add_done_callback(self._background_tasks.discard)
+            except RuntimeError:
+                pass
+
+    async def _post_cancel(self, generation_id: str) -> None:
+        import httpx
+
+        try:
+            async with httpx.AsyncClient(timeout=5) as client:
+                await client.post(
+                    f"{self.settings.liveact_server_url}/cancel", json={"job_id": generation_id}
+                )
+        except httpx.HTTPError as exc:
+            logger.warning("liveact.cancel.post_failed", generation=generation_id, error=str(exc))
 
     async def generate(self, job: LiveActJob) -> LiveActResult:
         if not self._warmed_up:
@@ -155,90 +197,63 @@ class LiveActWorker:
             },
         )
 
-    # ---- 真实实现（阶段5 基准后启用）----
+    # ---- 真实实现（常驻 HTTP 服务，阶段 5.4）----
 
     async def _real_generate(
         self, job: LiveActJob, cancel_flag: asyncio.Event, started: float
     ) -> LiveActResult:
-        """调用官方 generate.py（子进程）；每个视频块边界检查取消标志。"""
-        settings = self.settings
-        job.out_dir.mkdir(parents=True, exist_ok=True)
-        input_json = job.out_dir / f"{job.generation_id}_input.json"
-        input_json.write_text(
-            json.dumps(
-                {
-                    "image": str(job.reference_image),
-                    "audio": str(job.tts_wav),
-                    "prompt": job.prompt,
-                    "out_dir": str(job.out_dir),
-                },
-                ensure_ascii=False,
-            )
-        )
-        cmd = [
-            "python",
-            "generate.py",
-            "--size",
-            settings.liveact_size,
-            "--ckpt_dir",
-            settings.liveact_model_path,
-            "--wav2vec_dir",
-            settings.liveact_wav2vec_path,
-            "--fps",
-            str(settings.liveact_fps),
-            "--input_json",
-            str(input_json),
-            "--dura_print",
-        ]
-        if settings.liveact_precision == "fp8":
-            cmd.append("--fp8_kv_cache")
-        elif settings.liveact_precision == "fp4":
-            if not settings.liveact_fp4_experimental:
-                raise AppError(
-                    ErrorCode.VALIDATION, "FP4 未通过阶段5 基准，Feature Flag 关闭", http_status=409
-                )
-            cmd.append("--fp4_gemm")
-        if settings.liveact_block_offload:
-            cmd.append("--block_offload")
-        if settings.liveact_t5_cpu:
-            cmd.append("--t5_cpu")
+        """POST 常驻服务 /generate；取消经 /cancel 下发（服务端块边界生效）。"""
+        import httpx
 
-        env = {"USE_CHANNELS_LAST_3D": "1", "CUDA_VISIBLE_DEVICES": "0", "PATH": "/usr/bin:/bin"}
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            cwd=settings.liveact_repo_path,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=env,
-        )
-        # 块边界取消：轮询取消标志，安全终止子进程
-        while proc.returncode is None:
-            if cancel_flag.is_set():
-                proc.terminate()
-                await asyncio.sleep(2)
-                if proc.returncode is None:
-                    proc.kill()
-                return LiveActResult(status="cancelled", error_code="GENERATION_CANCELLED")
-            try:
-                await asyncio.wait_for(asyncio.shield(proc.wait()), timeout=1.0)
-            except TimeoutError:
-                elapsed = time.perf_counter() - started
-                if elapsed > job.timeout_s:
-                    proc.kill()
-                    return LiveActResult(status="timeout", error_code="GENERATION_TIMEOUT")
-        if proc.returncode != 0:
-            stderr = await proc.stderr.read() if proc.stderr else b""
-            return LiveActResult(
-                status="failed", error_code="LIVEACT_FAILED", metrics={"stderr": stderr.decode()[-400:]}
+        settings = self.settings
+        if settings.liveact_precision == "fp4" and not settings.liveact_fp4_experimental:
+            raise AppError(
+                ErrorCode.VALIDATION, "FP4 未开启（Feature Flag 默认关闭，AGENTS §6）", http_status=409
             )
-        video = next(job.out_dir.glob("*.mp4"), None)
+        job.out_dir.mkdir(parents=True, exist_ok=True)
+        url = f"{settings.liveact_server_url}/generate"
+        payload = {
+            "job_id": job.generation_id,
+            "image": str(job.reference_image),
+            "audio": str(job.tts_wav),
+            "prompt": job.prompt,
+            "out_dir": str(job.out_dir),
+            "timeout_s": job.timeout_s,
+        }
+        try:
+            async with httpx.AsyncClient(timeout=job.timeout_s + 60) as client:
+                resp = await client.post(url, json=payload)
+        except httpx.HTTPError as exc:
+            return LiveActResult(
+                status="failed",
+                error_code="LIVEACT_UNREACHABLE",
+                metrics={"error": str(exc)[-300:]},
+            )
+        if cancel_flag.is_set():
+            return LiveActResult(status="cancelled", error_code="GENERATION_CANCELLED")
+        if resp.status_code == 409:
+            return LiveActResult(status="failed", error_code="GPU_BUSY", metrics={"error": resp.text[-300:]})
+        if resp.status_code != 200:
+            return LiveActResult(
+                status="failed",
+                error_code="LIVEACT_FAILED",
+                metrics={"error": f"http {resp.status_code}: {resp.text[-300:]}"},
+            )
+        body = resp.json()
         elapsed = time.perf_counter() - started
-        return LiveActResult(
-            status="success" if video else "failed",
-            video_no_audio=video,
-            error_code=None if video else "LIVEACT_NO_OUTPUT",
-            metrics={"liveact_ms": elapsed * 1000, "mode": "real"},
-        )
+        status = body.get("status", "failed")
+        video = Path(body["video_path"]) if body.get("video_path") else None
+        metrics = dict(body.get("metrics") or {})
+        metrics["liveact_ms"] = metrics.get("liveact_ms", elapsed * 1000)
+        if status == "success" and (video is None or not video.exists()):
+            status, video = "failed", None
+            metrics["error"] = "server reported success but video file missing"
+        error_code = {
+            "success": None,
+            "cancelled": "GENERATION_CANCELLED",
+            "timeout": "GENERATION_TIMEOUT",
+        }.get(status, "LIVEACT_FAILED")
+        return LiveActResult(status=status, video_no_audio=video, error_code=error_code, metrics=metrics)
 
     def _write_heartbeat(self) -> None:
         heartbeat = Path("data/cache/liveact_heartbeat.json")

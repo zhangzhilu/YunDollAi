@@ -65,6 +65,10 @@ class Settings(BaseSettings):
     liveact_t5_cpu: bool = True
     liveact_job_timeout_seconds: int = 180
     liveact_mock: bool = True  # 无 GPU 环境下测试用假 Worker；生产必须 false
+    # 常驻服务（阶段 5.4，127.0.0.1 端口模式；模型常驻 + 启动预热，禁止冷启动）
+    liveact_server_url: str = "http://127.0.0.1:10098"
+    liveact_warmup_timeout_seconds: int = 900  # 模型装载 + torch.compile 预热上限
+    liveact_warmup_poll_seconds: float = 3.0  # /health 轮询间隔
 
     # 资源限制
     max_active_gpu_jobs: int = 1
