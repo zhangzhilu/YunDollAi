@@ -17,6 +17,8 @@
 | 8 | 公网发布 | ⬜ 未开始 | — |
 | 9 | 实验优化（RIFE 插帧；FP4 已提前并入阶段 5） | ⬜ 未开始 | — |
 
+> 注：阶段 0 上报的 1 项许可证阻塞（B1）已于 2026-07-31 由用户拍板解除，见「已解除」。
+
 ### 阶段 5 子步骤（2026-07-31 定）
 
 | 子步 | 内容 | 状态 |
@@ -53,10 +55,11 @@
 
 | # | 阻塞项 | 影响阶段 | 需要 |
 | --- | --- | --- | --- |
-| B1 | SoulX-LiveAct 代码仓库无 LICENSE 文件（锁定 Commit `ac8579b`）；**权重 HF 卡片已核实 Apache-2.0** | 8（对外演示） | 官方回复 issue [#13](https://github.com/Soul-AILab/SoulX-LiveAct/issues/13)（2026-07-29 已追问，未回） |
 | B5 | 缺少域名与 Cloudflare Tunnel 凭据 | 8 | 提供域名与 `CLOUDFLARE_TUNNEL_TOKEN`（用户明确暂缓） |
 
 ### 已解除
+
+- **B1（LiveAct 代码 LICENSE）✅ 2026-07-31 用户拍板解除**：仓库为**私有**，用途限定个人本地研发、学习、性能测试与个人 Demo，不公开分发、不商用——缺失的 LICENSE 不构成阻塞，可继续部署 SoulX-LiveAct（无需购买 License / License Key / 联网激活）。若未来转为公开发布再复核（issue [#13](https://github.com/Soul-AILab/SoulX-LiveAct/issues/13) 官方仍未回复，仓库根目录仍无 LICENSE 文件）。
 
 - **B2（内存/显存/磁盘）✅ 2026-07-31**：服务器扩容至 128GB 内存 + 双 RTX 5090（32GB×2）+ 500GB 磁盘。T5 CPU  offload、blocks CPU offload 内存占用无压力；双卡 bf16 KV 峰值 25.3GB/卡。
 
