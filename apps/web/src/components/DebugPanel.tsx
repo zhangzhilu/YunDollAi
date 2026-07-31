@@ -2,6 +2,7 @@
 // 用途：排障时一眼看到 状态机/session/WS/媒体 全貌，日志可复制带走。
 
 import { useEffect, useRef, useState } from "react";
+import { buildWaterfall, useLatencies } from "../debug/latency";
 import {
   buildDebugReport,
   clearDebugEvents,
@@ -14,6 +15,7 @@ import {
 export function DebugPanel({ onClose }: { onClose: () => void }) {
   const events = useDebugEvents();
   const status = useDebugStatus();
+  const latencies = useLatencies();
   const [copied, setCopied] = useState(false);
   const logEndRef = useRef<HTMLDivElement>(null);
 
@@ -32,6 +34,10 @@ export function DebugPanel({ onClose }: { onClose: () => void }) {
     }
   }
 
+  // 时延瀑布：只渲染最近一轮（turn）的全部分段
+  const latestTurn = latencies.length > 0 ? latencies[latencies.length - 1].turnId : "";
+  const turnSegments = latencies.filter((s) => s.turnId === latestTurn);
+
   return (
     <div className="debug-panel">
       <div className="debug-header">
@@ -45,6 +51,19 @@ export function DebugPanel({ onClose }: { onClose: () => void }) {
         <button className="debug-btn debug-close" onClick={onClose} aria-label="关闭调试面板">
           ✕
         </button>
+      </div>
+
+      <div className="debug-section">
+        <h3>时延瀑布（最近一轮）</h3>
+        {turnSegments.length === 0 && <div className="debug-dim">（完成一轮对话后此处展示各段耗时分解）</div>}
+        {turnSegments.map((seg) => (
+          <div key={seg.generationId} className="debug-waterfall">
+            <div className="debug-waterfall-title">
+              段{seg.segmentIndex} · {seg.generationId}
+            </div>
+            <pre>{buildWaterfall(seg)}</pre>
+          </div>
+        ))}
       </div>
 
       <div className="debug-section">

@@ -272,6 +272,17 @@ async def test_latency_anchors_observed_on_natural_turn(tmp_path) -> None:
     for name in ("vad_end_ms", "stt_final_ms", "llm_first_segment_ms", "tts_ms", "first_segment_ms"):
         assert name in lat, f"{name} 应有观测；已有: {sorted(lat)}"
     assert lat["first_segment_ms"]["max"] > 0
+
+    # 自然路径：TurnTimings 事件逐段送达且全字段有值（DEBUG 瀑布图数据合同）
+    timings = collector.of_type(ev.TurnTimings)
+    assert timings, "自然路径必须产生 turn.timings 事件"
+    for t in timings:
+        assert t.vad_ms is not None and t.vad_ms > 0
+        assert t.stt_ms is not None and t.stt_ms >= 0
+        assert t.llm_ms is not None and t.llm_ms >= 0
+        assert t.tts_ms is not None and t.liveact_ms is not None
+        assert t.encode_ms is not None
+        assert t.e2e_ready_ms is not None and t.e2e_ready_ms > 0
     await manager.remove("session_metrics")
 
 

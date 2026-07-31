@@ -11,6 +11,7 @@ import type { AppearanceDetail, ServerEvent, SessionOut, SessionState } from "..
 import { MicCapture } from "../audio/capture";
 import { DebugPanel } from "../components/DebugPanel";
 import { DualPlayer } from "../components/DualPlayer";
+import { noteCanplay, noteTimings, noteVideoReady } from "../debug/latency";
 import { debugError, debugInfo, setDebugStatus } from "../debug/store";
 import { FrontendStateMachine } from "../state/machine";
 import { SessionSocket } from "../ws/client";
@@ -162,11 +163,15 @@ export function ChatPage() {
         });
         break;
       case "response.video.ready": {
+        noteVideoReady(event.generation_id, event.url); // 时延瀑布前端钟起点
         queueRef.current = [...queueRef.current, { url: event.url, generationId: event.generation_id }];
         setResponseQueue(queueRef.current);
         setDebugStatus("分段队列", String(queueRef.current.length));
         break;
       }
+      case "turn.timings":
+        noteTimings(event); // 服务端分段耗时 → DEBUG 瀑布图
+        break;
       case "response.cancelled":
         queueRef.current = [];
         setResponseQueue([]);
@@ -227,7 +232,10 @@ export function ChatPage() {
         onReady={() => {
           machineRef.current.applyServerState("READY");
           const head = queueRef.current[0];
-          if (head) socketRef.current?.sendReady(head.generationId); // client_canplay_ms 上报
+          if (head) {
+            socketRef.current?.sendReady(head.generationId); // client_canplay_ms 上报
+            noteCanplay(head.generationId); // 时延瀑布 Network/Browser 补测
+          }
         }}
         onResponseEnded={() => {
           // 播完一段：推进队首；队列排空 = 本轮全部说完（服务端 IDLE 在全部

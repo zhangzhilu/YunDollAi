@@ -3,6 +3,7 @@
 // 但日志照常记录（零 UI 开销），复制诊断信息时仍可用。
 
 import { useSyncExternalStore } from "react";
+import { buildLatencyReport } from "./latency";
 
 export type DebugLevel = "info" | "warn" | "error";
 
@@ -95,6 +96,9 @@ export function buildDebugReport(): string {
     "",
     "## 状态",
     ...Object.entries(status).map(([k, v]) => `${k}: ${v}`),
+    "",
+    "## 时延瀑布（最近一轮）",
+    buildLatencyReport(),
     "",
     "## 事件日志（新→旧）",
     ...[...events].reverse().map(

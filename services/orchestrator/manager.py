@@ -73,6 +73,9 @@ class SessionRuntime:
         self._speech_stopped_at: float | None = None
         self._turn_t0: float | None = None
         self._ready_sent_at: dict[str, float] = {}
+        # DEBUG 瀑布图锚点：本轮 VAD 判定窗 / STT 耗时（TurnTimings 事件字段）
+        self._turn_vad_ms: float | None = None
+        self._turn_stt_ms: float | None = None
 
     # ---- 入口 ----
 
@@ -131,6 +134,7 @@ class SessionRuntime:
             await self._set_state(SessionState.LISTENING)
         elif event is VadEvent.SPEECH_STOPPED:
             self._speech_stopped_at = time.perf_counter()
+            self._turn_vad_ms = float(self.vad.last_silence_ms)
             registry.observe_latency("vad_end_ms", self.vad.last_silence_ms)
             await self.stt.finish()
             await self._set_state(SessionState.ACKNOWLEDGING)
@@ -142,7 +146,8 @@ class SessionRuntime:
             await self.send(ev.TranscriptUserPartial(text=text))
             return
         if self._speech_stopped_at is not None:
-            registry.observe_latency("stt_final_ms", (time.perf_counter() - self._speech_stopped_at) * 1000)
+            self._turn_stt_ms = (time.perf_counter() - self._speech_stopped_at) * 1000
+            registry.observe_latency("stt_final_ms", self._turn_stt_ms)
         await self.send(ev.TranscriptUserFinal(text=text))
         self._stt_started = False
         await self._launch_turn(text)

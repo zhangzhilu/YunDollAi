@@ -66,6 +66,26 @@ class ResponseCancelled(WsEventBase):
     generation_id: str
 
 
+class TurnTimings(WsEventBase):
+    """分段时延分解（§15.2，DEBUG 瀑布图数据源）。各字段毫秒；None = 未采集。
+
+    服务端钟测量 VAD→…→Encode；Network/Browser 由前端 canplay 时补测。
+    """
+
+    type: Literal["turn.timings"] = "turn.timings"
+    turn_id: str
+    generation_id: str
+    segment_index: int
+    vad_ms: float | None = None  # VAD 停话判定窗（声学停话→判定触发）
+    stt_ms: float | None = None  # 停话→最终转写
+    llm_ms: float | None = None  # 转写→本段文本就绪（段1=首token路径；后续段=分段等待）
+    tts_ms: float | None = None
+    liveact_ms: float | None = None  # LiveAct 全链路（含 RIFE，rife_ms 单列）
+    rife_ms: float | None = None
+    encode_ms: float | None = None  # mux + ffprobe 校验
+    e2e_ready_ms: float | None = None  # E2E：停话→本段 ready 发出
+
+
 class AssetFallback(WsEventBase):
     """资产回退必须显式通知前端，禁止静默换声/换脸。"""
 
@@ -92,6 +112,7 @@ ServerEvent = Annotated[
     | ResponseVideoReady
     | AssetProcessingProgress
     | ResponseCancelled
+    | TurnTimings
     | AssetFallback
     | ErrorEvent,
     Field(discriminator="type"),

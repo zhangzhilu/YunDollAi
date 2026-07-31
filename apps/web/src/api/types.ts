@@ -74,6 +74,21 @@ export interface ApiError {
 
 // ---- WS 事件（与 packages/contracts/events.py 对应）----
 
+export interface TurnTimingsEvent {
+  type: "turn.timings";
+  turn_id: string;
+  generation_id: string;
+  segment_index: number;
+  vad_ms: number | null;
+  stt_ms: number | null;
+  llm_ms: number | null;
+  tts_ms: number | null;
+  liveact_ms: number | null;
+  rife_ms: number | null;
+  encode_ms: number | null;
+  e2e_ready_ms: number | null;
+}
+
 export type ServerEvent =
   | { type: "state.changed"; state: SessionState; turn_id?: string }
   | { type: "session.profile.snapshot"; appearance_asset_id: string; voice_asset_id: string }
@@ -83,5 +98,6 @@ export type ServerEvent =
   | { type: "response.video.ready"; generation_id: string; turn_id: string; url: string; duration_ms: number; emotion: string }
   | { type: "asset.processing.progress"; asset_type: string; asset_id: string; state: string; progress: number }
   | { type: "response.cancelled"; generation_id: string }
+  | TurnTimingsEvent
   | { type: "asset.fallback"; asset_type: string; from_asset_id: string; to_asset_id: string; reason: string }
   | { type: "error"; code: string; message: string };

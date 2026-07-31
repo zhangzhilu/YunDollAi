@@ -37,8 +37,14 @@ class SegmentMediaProducer:
     async def run(self, user_text: str) -> str:
         rt = self.runtime
         pipeline = TurnPipeline(llm=rt.llm, persona=rt.persona, memory=rt.memory)
+        # LLM 分段锚点：段1 = stt_final→首段（≈pipeline 起点），后续段 = 距上一段的分段等待
+        self._llm_anchor = time.perf_counter()
+        self._seg_llm_ms: float | None = None
 
         async def on_segment(plan) -> None:
+            now = time.perf_counter()
+            self._seg_llm_ms = (now - self._llm_anchor) * 1000
+            self._llm_anchor = now
             await rt.send(ev.TranscriptAssistant(text=plan.reply, emotion=plan.emotion))
             await self._produce_segment(plan)
 
@@ -62,7 +68,9 @@ class SegmentMediaProducer:
 
         try:
             # 1) TTS（会话快照锁定的声音）
+            t_tts = time.perf_counter()
             audio = await self._synthesize(plan, generation_id)
+            tts_ms = (time.perf_counter() - t_tts) * 1000
             if not rt.is_generation_active(generation_id):
                 return self._cleanup(generation_id, audio.wav_path)
 
@@ -94,7 +102,8 @@ class SegmentMediaProducer:
             t0 = time.perf_counter()
             response_mp4 = out_dir / f"response_{self.segment_index:02d}.mp4"
             await mux_response(result.video_no_audio, audio.wav_path, response_mp4)
-            registry.observe_latency("mux_ms", (time.perf_counter() - t0) * 1000)
+            mux_ms = (time.perf_counter() - t0) * 1000
+            registry.observe_latency("mux_ms", mux_ms)
 
             # 4) ffprobe 校验（≤100ms，失败不得发送）
             t0 = time.perf_counter()
@@ -105,7 +114,8 @@ class SegmentMediaProducer:
                 logger.error("media.validate.failed", generation=generation_id, errors=exc.report.errors)
                 response_mp4.unlink(missing_ok=True)
                 return
-            registry.observe_latency("validate_ms", (time.perf_counter() - t0) * 1000)
+            validate_ms = (time.perf_counter() - t0) * 1000
+            registry.observe_latency("validate_ms", validate_ms)
 
             # 5) 最终校验 generation 后通知浏览器
             if not rt.is_generation_active(generation_id):
@@ -121,6 +131,25 @@ class SegmentMediaProducer:
                 )
             )
             rt._ready_sent_at[generation_id] = time.perf_counter()  # client_canplay_ms 对时锚点
+            # 6) 时延分解事件（DEBUG 瀑布图；Network/Browser 段由前端 canplay 补测）
+            e2e_ms = (
+                (time.perf_counter() - rt._turn_t0) * 1000 if rt._turn_t0 is not None else None
+            )
+            await rt.send(
+                ev.TurnTimings(
+                    turn_id=self.turn_id,
+                    generation_id=generation_id,
+                    segment_index=self.segment_index,
+                    vad_ms=rt._turn_vad_ms,
+                    stt_ms=rt._turn_stt_ms,
+                    llm_ms=self._seg_llm_ms,
+                    tts_ms=tts_ms,
+                    liveact_ms=result.metrics.get("liveact_ms"),
+                    rife_ms=result.metrics.get("rife_ms") or None,
+                    encode_ms=mux_ms + validate_ms,
+                    e2e_ready_ms=e2e_ms,
+                )
+            )
             if self.segment_index == 1 and rt._turn_t0 is not None:
                 # E2E  headline：停话 → 首个回答视频就绪
                 registry.observe_latency("first_segment_ms", (time.perf_counter() - rt._turn_t0) * 1000)

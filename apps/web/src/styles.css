@@ -590,6 +590,26 @@ h2 {
   padding: 6px 0;
 }
 
+.debug-waterfall {
+  margin: 0 0 10px;
+}
+
+.debug-waterfall-title {
+  color: rgba(255, 255, 255, 0.65);
+  margin-bottom: 2px;
+}
+
+.debug-waterfall pre {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  line-height: 1.35;
+  white-space: pre;
+  overflow-x: auto;
+  color: rgba(255, 255, 255, 0.88);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
+}
+
 .debug-section h3 {
   margin: 0 0 6px;
   font-size: 12px;

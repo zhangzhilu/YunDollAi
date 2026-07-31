@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import wave
+from typing import ClassVar
 
 import pytest
 
@@ -25,7 +26,7 @@ class _FakeResponse:
 class _FakeClient:
     """拦截 httpx.AsyncClient 的 post，记录实际上传内容。"""
 
-    captured: dict = {}
+    captured: ClassVar[dict] = {}
 
     def __init__(self, *args, **kwargs) -> None:
         pass
