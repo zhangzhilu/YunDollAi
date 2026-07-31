@@ -108,3 +108,16 @@ async def end_session(session: AsyncSession, sess: models.Session) -> None:
     sess.ended = True
     sess.state = SessionState.OFFLINE.value
     session.add(sess)
+
+
+async def sweep_stale_sessions(session: AsyncSession) -> int:
+    """启动清扫：API 重启会断开全部 WS 与媒体管线，任何 ended=False 的会话
+    都不可能存活，统一收尾为 OFFLINE。否则会话创建被"单活跃会话"限制
+    永久挡住（409），表现为前端"会话创建失败"+空白背景。返回清扫数量。"""
+    stmt = select(models.Session).where(models.Session.ended.is_(False))
+    stale = (await session.execute(stmt)).scalars().all()
+    for sess in stale:
+        sess.ended = True
+        sess.state = SessionState.OFFLINE.value
+        session.add(sess)
+    return len(stale)

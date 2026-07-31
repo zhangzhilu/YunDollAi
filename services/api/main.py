@@ -24,6 +24,15 @@ async def lifespan(app: FastAPI):
     setup_logging(settings.log_level)
     init_engine(settings.database_url)
     await create_all()
+    # 启动清扫：上次进程退出时未正常结束的会话已随 WS 全部断开，
+    # 统一收尾，避免用户被单活跃会话限制挡在 409。
+    from packages.database.engine import session_scope
+    from services.api.sessions import service as sessions_service
+
+    async with session_scope() as db:
+        swept = await sessions_service.sweep_stale_sessions(db)
+    if swept:
+        logger.warning("sessions.stale_swept", count=swept)
     missing = settings.validate_provider_keys()
     if missing:
         logger.warning("provider.keys.missing", keys=missing, note="阻塞项见 docs/implementation-plan.md")
