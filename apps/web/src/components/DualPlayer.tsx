@@ -99,7 +99,9 @@ export function DualPlayer({ stateMedia, state, responseUrl, onResponseEnded, on
     const playerB = playerBRef.current;
     if (!playerA || !playerB) return;
     showingBRef.current = true;
+    playerB.muted = false; // hidePlayerB 打断时静音过，必须恢复，否则后续回答全部无声
     playerB.style.opacity = "1";
+    playerA.style.opacity = "0"; // 回答期间底层状态循环淡入纯黑，人物融入黑色背景
     void playerB.play().catch(() => undefined);
     window.setTimeout(() => {
       playerA.pause();
@@ -116,6 +118,7 @@ export function DualPlayer({ stateMedia, state, responseUrl, onResponseEnded, on
     playerB.currentTime = 0;
     playerB.muted = true;
     playerB.style.opacity = "0";
+    playerA.style.opacity = "1"; // 状态循环淡回
     void playerA.play().catch(() => undefined);
   }
 
@@ -151,9 +154,16 @@ export function DualPlayer({ stateMedia, state, responseUrl, onResponseEnded, on
         }}
       />
       <style>{`
-        .dual-player { position: relative; width: 100%; height: 100%; background: radial-gradient(ellipse at 50% 42%, #241a33 0%, #14101c 72%); overflow: hidden; }
-        .player { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; transition: opacity ${CROSSFADE_MS}ms ease; }
-        .player-b { opacity: 0; }
+        .dual-player { position: relative; width: 100%; height: 100%; background: #000; overflow: hidden; }
+        /* inset:0 + margin:auto + max-w/h：元素盒收缩到视频实际画面（同 contain 效果），
+           让羽化蒙版紧贴视频边缘而不是播放器容器边缘 */
+        .player { position: absolute; inset: 0; margin: auto; max-width: 100%; max-height: 100%; width: auto; height: auto; transition: opacity ${CROSSFADE_MS}ms ease; }
+        /* A 状态循环：farthest-corner 轻羽化，只柔化四角，不影响画面内容 */
+        .player-a { -webkit-mask-image: radial-gradient(ellipse at center, #000 82%, transparent 99%);
+          mask-image: radial-gradient(ellipse at center, #000 82%, transparent 99%); }
+        /* B LiveAct 回答：closest-side 椭圆深羽化，人物融入黑色背景，画面主体(半径≤80%)不损 */
+        .player-b { opacity: 0; -webkit-mask-image: radial-gradient(ellipse closest-side at center, #000 80%, transparent 96%);
+          mask-image: radial-gradient(ellipse closest-side at center, #000 80%, transparent 96%); }
       `}</style>
     </div>
   );
