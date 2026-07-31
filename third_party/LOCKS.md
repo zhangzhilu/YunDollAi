@@ -8,21 +8,29 @@
 | --- | --- | --- | --- | --- | --- |
 | speech-to-speech | https://github.com/huggingface/speech-to-speech | `c49a249921c80ae02cf43f395876b562483621d2` (2026-07-30) | 2026-07-30 | Apache-2.0（仓库内 LICENSE） | 无 |
 | SoulX-LiveAct | https://github.com/Soul-AILab/SoulX-LiveAct | `ac8579b907756f228e975922a5159765c93c6a34` (2026-06-15) | 2026-07-30 | ⚠️ **仓库根目录无 LICENSE 文件** | 无 |
-| SageAttention（LiveAct 依赖） | https://github.com/thu-ml/SageAttention | 安装时锁定（见阶段5报告） | 待定 | 待核验 | 无 |
+| SageAttention（LiveAct 依赖） | https://github.com/thu-ml/SageAttention | `eb615cf6cf4d` = tag `v2.2.0`（LiveAct README 指定版本） | 2026-07-31 | 待核验 | 无 |
+| LightX2V（lightx2v_kernel + LightVAE） | https://github.com/ModelTC/LightX2V | `6fb7c1362b89`（main，2026-07-31 浅克隆） | 2026-07-31 | Apache-2.0（仓库内 LICENSE） | 无 |
+| cutlass（lightx2v_kernel 编译依赖） | https://github.com/NVIDIA/cutlass | `f94ec46f4f63`（main，2026-07-31 浅克隆，仅作头文件/源码依赖不入库） | 2026-07-31 | BSD-3-Clause | 无 |
+
+### FP4 编译要点（2026-07-31 实测锁定）
+
+- lightx2v_kernel 的 `CMakeLists.txt` 已硬编码 `-gencode=arch=compute_120a,code=sm_120a`（RTX 5090 目标），**不要**按网上笔记加 `CUTLASS_NVCC_ARCHS="90a"`（那是 H100/Hopper 的，加了反而编错）。
+- 构建命令（官方 README）：`uv build --wheel -Cbuild-dir=build . -Ccmake.define.CUTLASS_PATH=<cutlass绝对路径> --no-build-isolation`，要求 torch ≥ 2.7 已装。
+- LiveAct `generate.py` 的 `--fp4_gemm` 依赖 `lightx2v_kernel.gemm` 的 `scaled_nvfp4_quant` / `cutlass_scaled_nvfp4_mm`；`--fp8_gemm` 依赖 vllm==0.11.0。
 
 ## 模型权重
 
 | 模型 | 来源 | 许可证/协议 | 状态 |
 | --- | --- | --- | --- |
-| SoulX-LiveAct (18B: 14B Wan2.1 + 4B audio) | https://huggingface.co/Soul-AILab/LiveAct （魔搭镜像：https://modelscope.cn/models/Soul-AILab/LiveAct ） | 待核验（HF 模型卡片） | 未下载 |
-| chinese-wav2vec2-base | https://huggingface.co/TencentGameMate/chinese-wav2vec2-base | 待核验 | 未下载 |
+| SoulX-LiveAct (18B: 14B Wan2.1 + 4B audio) | https://huggingface.co/Soul-AILab/LiveAct （魔搭镜像：https://modelscope.cn/models/Soul-AILab/LiveAct ） | HF 模型卡片标注 Apache-2.0（2026-07-29 核实，见 issue #13 评论） | ✅ 已下载（魔搭，`data/models/LiveAct/`） |
+| chinese-wav2vec2-base | https://huggingface.co/TencentGameMate/chinese-wav2vec2-base （魔搭镜像同名） | 待核验（HF 模型卡片） | ✅ 已下载（魔搭，`data/models/chinese-wav2vec2-base/`） |
 | Qwen3-TTS（可选本地 TTS） | https://github.com/QwenLM/Qwen3-TTS | 待核验 | 未引入 |
 
 ## ⚠️ 许可证风险（阶段0 发现，阻塞阶段5及对外演示）
 
-1. **SoulX-LiveAct 代码仓库未附带 LICENSE 文件**（截至锁定 Commit `ac8579b`）。在作者明确授权条款前，代码使用权属不明确；模型权重另有模型卡片协议待核验。
-2. 实施约束（《数字人女友项目V1.0》停止规则）：**许可证不明确时必须停止并报告**。因此阶段 5（官方基准）之后的对外发布/商用演示，必须先取得 SoulX-LiveAct 代码与模型权重的明确授权条款。
-3. 行动项：在 HuggingFace 模型页与 GitHub Issues 核实授权条款，并将结论更新到本文件与阶段5报告。
+1. **SoulX-LiveAct 代码仓库未附带 LICENSE 文件**（截至锁定 Commit `ac8579b`）。在作者明确授权条款前，代码使用权属不明确；**模型权重 HF 卡片已核实标注 Apache-2.0**。
+2. 实施约束（《数字人女友项目V1.0》停止规则）：**许可证不明确时必须停止并报告**。因此阶段 5（官方基准）之后的对外发布/商用演示，必须先取得 SoulX-LiveAct 代码的明确授权条款。
+3. 行动项进展（2026-07-31）：GitHub issue [#13](https://github.com/Soul-AILab/SoulX-LiveAct/issues/13) 已于 2026-07-29 追问（仓库无 LICENSE、HF 卡片 Apache-2.0、请求补 LICENSE 文件），**官方未回复，issue 仍 open**。本地研发继续，阶段 8 公网发布前必须拿到结论。
 
 ## 官方基准参数（锁定 Commit `ac8579b` 的 README，单卡 RTX 5090 FP8 路径）
 
