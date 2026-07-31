@@ -7,7 +7,7 @@
 | 仓库 | URL | Commit SHA | 锁定日期 | 许可证 | 本地补丁 |
 | --- | --- | --- | --- | --- | --- |
 | speech-to-speech | https://github.com/huggingface/speech-to-speech | `c49a249921c80ae02cf43f395876b562483621d2` (2026-07-30) | 2026-07-30 | Apache-2.0（仓库内 LICENSE） | 无 |
-| SoulX-LiveAct | https://github.com/Soul-AILab/SoulX-LiveAct | `ac8579b907756f228e975922a5159765c93c6a34` (2026-06-15) | 2026-07-30 | ⚠️ **仓库根目录无 LICENSE 文件** | 无 |
+| SoulX-LiveAct | https://github.com/Soul-AILab/SoulX-LiveAct | `ac8579b907756f228e975922a5159765c93c6a34` (2026-06-15) | 2026-07-30 | ⚠️ **仓库根目录无 LICENSE 文件** | ① `model_memory_sp.py`：SP 注意力后端改 `LIVEACT_SP_ATTN` 环境变量可选（默认仍 `SAGE_FP8_SM90`）；sm_120 必须 `SAGE_AUTO`（2026-07-31，见下） |
 | SageAttention（LiveAct 依赖） | https://github.com/thu-ml/SageAttention | `eb615cf6cf4d` = tag `v2.2.0`（LiveAct README 指定版本） | 2026-07-31 | 待核验 | 无 |
 | LightX2V（lightx2v_kernel + LightVAE） | https://github.com/ModelTC/LightX2V | `6fb7c1362b89`（main，2026-07-31 浅克隆） | 2026-07-31 | Apache-2.0（仓库内 LICENSE） | 无 |
 | cutlass（lightx2v_kernel 编译依赖） | https://github.com/NVIDIA/cutlass | `f94ec46f4f63`（main，2026-07-31 浅克隆，仅作头文件/源码依赖不入库） | 2026-07-31 | BSD-3-Clause | 无 |
@@ -17,6 +17,15 @@
 - lightx2v_kernel 的 `CMakeLists.txt` 已硬编码 `-gencode=arch=compute_120a,code=sm_120a`（RTX 5090 目标），**不要**按网上笔记加 `CUTLASS_NVCC_ARCHS="90a"`（那是 H100/Hopper 的，加了反而编错）。
 - 构建命令（官方 README）：`uv build --wheel -Cbuild-dir=build . -Ccmake.define.CUTLASS_PATH=<cutlass绝对路径> --no-build-isolation`，要求 torch ≥ 2.7 已装。
 - LiveAct `generate.py` 的 `--fp4_gemm` 依赖 `lightx2v_kernel.gemm` 的 `scaled_nvfp4_quant` / `cutlass_scaled_nvfp4_mm`；`--fp8_gemm` 依赖 vllm==0.11.0。
+- SageAttention 源码编译（脚本 `scripts/liveact/build_sage.sh`）：① liveact env 激活会把 `CC/CXX` 钉成 conda gcc 14.3，其 sysroot 头文件 nvcc 前端不认（`_Float32 undefined`）——必须 `CC=/usr/bin/gcc CXX=/usr/bin/g++`（torch 以 `$CC` 作 `-ccbin`）；② conda CUDA 头文件在 `targets/x86_64-linux/include`，host g++ 编译 `cuda_fp16.h` 找不到——经 `CPLUS_INCLUDE_PATH` 注入（ninja 路径不吃 CXXFLAGS）。系统需 `apt install build-essential`。
+- `lightx2v_kernel` import 前必须先 `import torch`（其 .so 未带 libtorch RPATH；LiveAct 天然先 import torch，无碍）。
+
+### 运行时依赖修正（2026-07-31 冒烟实测）
+
+- **flash-attn 必须**（CLIP 走 `flash_attention(version=2)`）：装官方 wheel `flash_attn-2.8.3+cu12torch2.8cxx11abiTRUE-cp310`（GitHub release，v2.8.3 起才有 torch2.8 预编译），sm_120 前向实测通过。**xformers 已卸载**——其 import 钉 `flash-attn<=2.8.2` 与 2.8.3 冲突，而 LiveAct 内 xformers 调用全被注释、lightx2v 仅 ernie/ltx2 路径用到，Wan VAE 导入链不需要它。
+- **双卡 SP 注意力**：`model_memory_sp.py` 硬编码 `AttnType.SAGE_FP8_SM90` 仅适用 Hopper；sm_120 断言失败。已打补丁改 `LIVEACT_SP_ATTN` 环境变量（默认不变），双卡跑法必须 `LIVEACT_SP_ATTN=SAGE_AUTO`。
+- **`--fp8_kv_cache` 与双卡 SP 不兼容**（上游缺陷）：value 从 FP8 cache 取出与 rope 后的 q/k dtype 不一致，sageattn 断言 `same dtype` 失败。双卡只能用 bf16 KV cache（显存被序列并行对半分，25.3GB/卡 实测充裕）。单卡 fp8_kv 正常。
+- **单卡必须 `--block_offload`**：FP4 无量化驻留压缩全部权重，单卡 32GB 不放 offload 直接 OOM（29.9GB 已分配还缺 640MiB）。
 
 ## 模型权重
 

@@ -11,7 +11,7 @@
 | 2 | 默认角色与资产目录 | ✅ 完成（合成占位已替换：照片形象 + Qwen3-TTS 真实音色） | [stage-2-report](stages/stage-2-report.md) |
 | 3 | 网页与选择业务 | ✅ 完成（真机麦克风待 HTTPS 实测；对话页已按 界面.png 沉浸式改版） | [stage-3-report](stages/stage-3-report.md) |
 | 4 | 自定义照片与声音 | ⬜ 未开始（自定义声音克隆：OmniVoice 与 Qwen3-TTS-Base 试听对比后选型） | — |
-| 5 | LiveAct FP4 接入与基准（单卡 RTX 5090） | 🔄 进行中（2026-07-31 用户拍板改走 FP4 路线，替代原"官方 FP8 基准"） | — |
+| 5 | LiveAct FP4 接入与基准（**双卡 RTX 5090**，2026-07-31 扩容） | 🔄 进行中（2026-07-31 用户拍板改走 FP4 路线，替代原"官方 FP8 基准"） | — |
 | 6 | 状态素材与短句媒体 | ⬜ 未开始 | — |
 | 7 | 完整状态机 | ⬜ 未开始 | — |
 | 8 | 公网发布 | ⬜ 未开始 | — |
@@ -22,11 +22,25 @@
 | 子步 | 内容 | 状态 |
 | --- | --- | --- |
 | 5.0 | 权重下载（魔搭 54.7GB 全量校验通过 + wav2vec）+ conda env `liveact`（py3.10 + torch 2.8.0+cu128 + vllm 0.11.0 + LightVAE + SoX） | ✅ |
-| 5.1 | 编译 SageAttention v2.2.0 + lightx2v_kernel（CMake 已硬编码 sm_120a，勿用网上笔记的 90a） | 🔄 |
-| 5.2 | 单卡 FP4 冒烟：`--size 416*720 --fp4_gemm --fp8_kv_cache`，记录 FPS/显存/内存 | ⬜ |
-| 5.3 | 基准矩阵（fps 24/16 × offload 档位 × FP4/FP8）→ 定吞吐与 RIFE 决策 | ⬜ |
+| 5.1 | 编译 SageAttention v2.2.0 + lightx2v_kernel（sm_120a）+ flash-attn 2.8.3 wheel + 卸载 xformers + SP 补丁（`LIVEACT_SP_ATTN`）——坑全记在 LOCKS.md「FP4 编译要点 / 运行时依赖修正」 | ✅ 2026-07-31 |
+| 5.2 | FP4 冒烟（单卡 + 双卡）：416×720 24fps 出片成功，实测下表 | ✅ 2026-07-31 |
+| 5.3 | 基准矩阵（**单卡/双卡 × FP4/FP8 × offload 档位 × fps 24/16**）→ 定吞吐、GPU 分工与 RIFE 决策 | ⬜ |
 | 5.4 | 服务化（127.0.0.1 端口模式）接入 provider 接口替换 mock | ⬜ |
 | 5.5 | 端到端真实对话验收 + stage-5-report | ⬜ |
+
+**5.2 实测（2026-07-31，6 秒音频冒烟，稳态剔除 torch.compile 预热）：**
+
+| 配置 | 稳态耗时/1.33s 块 | 吞吐 | 显存峰值 |
+| --- | --- | --- | --- |
+| 单卡 FP4 + fp8_kv + t5_cpu + block_offload | 5.6–5.8s | ≈5.6 FPS | 31.7GB（贴顶，危险） |
+| **双卡 FP4 + bf16_kv + t5_cpu + block_offload + SAGE_AUTO** | **2.7–2.8s** | **≈11.7 FPS** | 25.3GB/卡（充裕） |
+
+- 双卡序列并行对半分 KV cache，bf16 KV 也放得下；`--fp8_kv_cache` 与 SP 不兼容（上游 dtype 缺陷），双卡勿用。
+- 单卡不放 offload 直接 OOM（29.9GB 已分配仍缺 640MiB）；双卡是主路径，单卡仅降级备用。
+- 11.7 FPS ≈ 半实时（24fps 的一半）：非实时出片设计不变；RIFE ×2 可补到 ~23 FPS，是否进关键路径由 5.3 决定。
+- torch.compile 预热显著（首块 90–127s），服务化必须常驻进程 + 启动预热，禁止按请求冷启动。
+
+GPU 分工（2026-07-31 定）：ASR+TTS 常驻 9.7GB 与 LiveAct 双卡共存（双卡各占 25.3GB，剩余 6GB+ 放得下）；若 5.3 发现干扰再把 ASR/TTS 钉 GPU1、出片钉 GPU0。
 
 性能预期（官方数据）：单卡 5090 FP8 ≈ 6 FPS，双 H100 ≈ 20 FPS；单卡 FP4 无官方数据——按"非实时出片"设计对话流（分段生成 + 前端排队播放已支持），RIFE 插帧视 5.3 结果决定是否进关键路径。
 
@@ -35,16 +49,17 @@
 | # | 阻塞项 | 影响阶段 | 需要 |
 | --- | --- | --- | --- |
 | B1 | SoulX-LiveAct 代码仓库无 LICENSE 文件（锁定 Commit `ac8579b`）；**权重 HF 卡片已核实 Apache-2.0** | 8（对外演示） | 官方回复 issue [#13](https://github.com/Soul-AILab/SoulX-LiveAct/issues/13)（2026-07-29 已追问，未回） |
-| B2 | ~~内存 64GB < 128GB~~（FP4 路线权重减半，64GB 可行性在 5.2/5.3 实测）；磁盘已扩至 500GB | 5 | 5.2 冒烟实测验证 |
 | B5 | 缺少域名与 Cloudflare Tunnel 凭据 | 8 | 提供域名与 `CLOUDFLARE_TUNNEL_TOKEN`（用户明确暂缓） |
 
 ### 已解除
+
+- **B2（内存/显存/磁盘）✅ 2026-07-31**：服务器扩容至 128GB 内存 + 双 RTX 5090（32GB×2）+ 500GB 磁盘。T5 CPU  offload、blocks CPU offload 内存占用无压力；双卡 bf16 KV 峰值 25.3GB/卡。
 
 - **B3（Provider 密钥）✅ 2026-07-31**：LLM 接 Kimi（kimi-k3，`reasoning_effort=low` 适配推理模型，真实链路首 token 2.78s）；STT/TTS 本地化 —— Qwen3-ASR-1.7B（:10096，transformers 后端）+ Qwen3-TTS-12Hz-1.7B-CustomVoice（:10097，9 预置音色），独立双 conda env（yundoll-asr / yundoll-tts，两包钉死不同 transformers 版本无法共存），双模型常驻 VRAM 9.7GB。`make speech-up` 启动。
 - **B4（授权素材）✅ 2026-07-31**：人物 = 用户提供照片 test01.png（`scripts/build_appearance_from_photo.py` 构建资产包，default_01 + 预置 test01）；声音 = Qwen3-TTS 官方预置音色 Serena（默认）/ Vivian（备用），试听文件为真实合成音（Apache-2.0 模型，授权链清晰）。
 
 ## 下一步
 
-执行阶段 5 子步骤 5.1–5.5（见上表）。阶段 4（自定义照片与声音）在阶段 5 之后或并行择机：声音克隆候选 = OmniVoice（0.8B，情感标签 [laughter]/[sigh] 等 + 3–10 秒零样本克隆，Apache-2.0，注意 vllm-omni bug #3954 会念出标签文本，须用官方仓库）vs Qwen3-TTS-Base，试听对比后选型；LiveAct 出片固定 416×720 竖版（官方规格），自定义照片管线设计接受此前提。
+执行阶段 5 子步骤 **5.3（基准矩阵）→ 5.4（服务化）→ 5.5（端到端验收）**。5.3 矩阵：单卡/双卡 × FP4/FP8 × offload 档位 × fps 24/16，用 5.2 的冒烟脚本加时长档位跑全，输出 stage-5 基准数据；RIFE 是否进关键路径在此决策。阶段 4（自定义照片与声音）在阶段 5 之后或并行择机：声音克隆候选 = OmniVoice（0.8B，情感标签 [laughter]/[sigh] 等 + 3–10 秒零样本克隆，Apache-2.0，注意 vllm-omni bug #3954 会念出标签文本，须用官方仓库）vs Qwen3-TTS-Base，试听对比后选型；LiveAct 出片固定 416×720 竖版（官方规格），自定义照片管线设计接受此前提。
 
 真实链路演示（全 Provider 就绪）：`make speech-up && make seed && make dev` + `cd apps/web && npm run dev`，浏览器打开 http://127.0.0.1:5173 注册即达对话页，可走完整语音对话（STT→Kimi→TTS→mock LiveAct 出片）。
