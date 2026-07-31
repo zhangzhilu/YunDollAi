@@ -178,7 +178,7 @@ h2 {
   width: clamp(190px, 24vw, 320px);
   display: flex;
   flex-direction: column;
-  padding: calc(18px + env(safe-area-inset-top)) 18px 90px;
+  padding: calc(18px + env(safe-area-inset-top)) 18px 176px; /* 底部给左下角圆球留位 */
   background: linear-gradient(90deg, rgba(0, 0, 0, 0.62), rgba(0, 0, 0, 0.28) 65%, transparent);
   z-index: 5;
 }
@@ -236,8 +236,7 @@ h2 {
 .orb-dock {
   position: absolute;
   bottom: calc(26px + env(safe-area-inset-bottom));
-  left: 50%;
-  transform: translateX(-50%);
+  left: calc(28px + env(safe-area-inset-left)); /* 左下角锚定（视觉定稿 2026-07-31） */
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -516,12 +515,15 @@ h2 {
 .rail-actions {
   display: flex;
   align-items: baseline;
-  gap: 14px;
+  gap: 18px;
   margin-bottom: 18px;
 }
 
+/* CONFIG 与 DEBUG 同一字级/字距，纯文字对齐排列 */
 .rail-actions .rail-config {
   margin-bottom: 0;
+  font-size: 12px;
+  letter-spacing: 0.08em;
 }
 
 .rail-debug {
@@ -535,28 +537,27 @@ h2 {
   color: var(--accent);
 }
 
+/* 调试面板：右侧纯文字直显（与左栏同一套"文字直接落在画面上"的语言，无面板无框） */
 .debug-panel {
   position: fixed;
   top: 0;
   right: 0;
   bottom: 0;
-  width: min(420px, 92vw);
+  width: clamp(280px, 30vw, 420px);
   display: flex;
   flex-direction: column;
-  background: rgba(14, 10, 20, 0.94);
-  border-left: 1px solid rgba(255, 255, 255, 0.12);
+  padding: calc(18px + env(safe-area-inset-top)) 18px 26px;
+  background: linear-gradient(-90deg, rgba(0, 0, 0, 0.62), rgba(0, 0, 0, 0.28) 65%, transparent);
   z-index: 40;
   font-size: 12px;
   color: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(6px);
 }
 
 .debug-header {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  align-items: baseline;
+  gap: 14px;
+  padding: 0 0 10px;
 }
 
 .debug-title {
@@ -567,30 +568,29 @@ h2 {
 }
 
 .debug-btn {
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 6px;
+  background: none;
+  border: none;
+  padding: 4px 2px;
   color: rgba(255, 255, 255, 0.85);
   font-size: 12px;
-  padding: 4px 10px;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
   cursor: pointer;
 }
 
 .debug-btn:hover {
-  background: rgba(255, 255, 255, 0.16);
+  color: var(--accent);
 }
 
 .debug-close {
-  padding: 4px 8px;
+  padding: 4px 2px;
 }
 
 .debug-section {
-  padding: 10px 12px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 6px 0;
 }
 
 .debug-section h3 {
-  margin: 0 0 8px;
+  margin: 0 0 6px;
   font-size: 12px;
   color: var(--fg-dim);
   font-weight: 600;

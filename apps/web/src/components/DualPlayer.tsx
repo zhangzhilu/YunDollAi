@@ -16,19 +16,10 @@ interface DualPlayerProps {
   onReady: () => void; // Player B canplay（向状态机报告 READY）
 }
 
-function stateToMediaKey(state: SessionState): string {
-  switch (state) {
-    case "LISTENING":
-      return "listening";
-    case "ACKNOWLEDGING":
-    case "PREPARING":
-    case "READY":
-      return "acknowledging";
-    case "ERROR":
-      return "error_fallback";
-    default:
-      return "idle";
-  }
+function stateToMediaKey(_state: SessionState): string {
+  // 视觉定稿（2026-07-31）：画面居中固定、不闪不动——四个状态共用同一段静态
+  // 竖版循环，播放器 A 永不换源（换源即闪切）；状态差异由圆球与文字表达。
+  return "idle";
 }
 
 export function DualPlayer({ stateMedia, state, responseUrl, onResponseEnded, onReady }: DualPlayerProps) {
@@ -101,7 +92,6 @@ export function DualPlayer({ stateMedia, state, responseUrl, onResponseEnded, on
     showingBRef.current = true;
     playerB.muted = false; // hidePlayerB 打断时静音过，必须恢复，否则后续回答全部无声
     playerB.style.opacity = "1";
-    playerA.style.opacity = "0"; // 回答期间底层状态循环淡入纯黑，人物融入黑色背景
     void playerB.play().catch(() => undefined);
     window.setTimeout(() => {
       playerA.pause();
@@ -118,7 +108,6 @@ export function DualPlayer({ stateMedia, state, responseUrl, onResponseEnded, on
     playerB.currentTime = 0;
     playerB.muted = true;
     playerB.style.opacity = "0";
-    playerA.style.opacity = "1"; // 状态循环淡回
     void playerA.play().catch(() => undefined);
   }
 
@@ -156,14 +145,12 @@ export function DualPlayer({ stateMedia, state, responseUrl, onResponseEnded, on
       <style>{`
         .dual-player { position: relative; width: 100%; height: 100%; background: #000; overflow: hidden; }
         /* inset:0 + margin:auto + max-w/h：元素盒收缩到视频实际画面（同 contain 效果），
-           让羽化蒙版紧贴视频边缘而不是播放器容器边缘 */
-        .player { position: absolute; inset: 0; margin: auto; max-width: 100%; max-height: 100%; width: auto; height: auto; transition: opacity ${CROSSFADE_MS}ms ease; }
-        /* A 状态循环：farthest-corner 轻羽化，只柔化四角，不影响画面内容 */
-        .player-a { -webkit-mask-image: radial-gradient(ellipse at center, #000 82%, transparent 99%);
-          mask-image: radial-gradient(ellipse at center, #000 82%, transparent 99%); }
-        /* B LiveAct 回答：closest-side 椭圆深羽化，人物融入黑色背景，画面主体(半径≤80%)不损 */
-        .player-b { opacity: 0; -webkit-mask-image: radial-gradient(ellipse closest-side at center, #000 80%, transparent 96%);
+           让羽化蒙版紧贴视频边缘而不是播放器容器边缘。
+           A/B 同为 416×720 竖版、同一蒙版：B 上屏即无缝覆盖 A，无跳变无闪切 */
+        .player { position: absolute; inset: 0; margin: auto; max-width: 100%; max-height: 100%; width: auto; height: auto; transition: opacity ${CROSSFADE_MS}ms ease;
+          -webkit-mask-image: radial-gradient(ellipse closest-side at center, #000 80%, transparent 96%);
           mask-image: radial-gradient(ellipse closest-side at center, #000 80%, transparent 96%); }
+        .player-b { opacity: 0; }
       `}</style>
     </div>
   );

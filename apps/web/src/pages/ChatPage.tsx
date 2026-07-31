@@ -219,7 +219,7 @@ export function ChatPage() {
       <aside className="side-rail">
         <div className="rail-actions">
           <button className="text-action rail-config" onClick={() => navigate("/settings")}>
-            配置
+            CONFIG
           </button>
           {import.meta.env.DEV && (
             <button
