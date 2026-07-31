@@ -37,7 +37,10 @@ export function ChatPage() {
   const navigate = useNavigate();
   const [state, setState] = useState<SessionState>("OFFLINE");
   const [stateMedia, setStateMedia] = useState<Record<string, string>>({});
-  const [responseUrl, setResponseUrl] = useState<string | null>(null);
+  // 回答分段播放队列：服务端逐段产片、ready 即到即发，若直接覆盖 responseUrl
+  // 会截断正在播放的上一段；排队后只有"播完"才推进队首，保证每段播完整。
+  const [responseQueue, setResponseQueue] = useState<string[]>([]);
+  const responseUrl = responseQueue[0] ?? null;
   const [history, setHistory] = useState<DialogTurn[]>([]);
   const [userPartial, setUserPartial] = useState("");
   const [micActive, setMicActive] = useState(false);
@@ -152,10 +155,10 @@ export function ChatPage() {
         });
         break;
       case "response.video.ready":
-        setResponseUrl(event.url); // 交给 Player B 预加载，canplay 后才切换（§10.3）
+        setResponseQueue((q) => [...q, event.url]); // 入队；队首不变则播放器不受扰动
         break;
       case "response.cancelled":
-        setResponseUrl(null);
+        setResponseQueue([]); // 打断/换轮：未播分段一并作废
         break;
       case "asset.fallback":
         setNotice("当前声音暂时不可用，已切换到备用声音");
@@ -210,8 +213,11 @@ export function ChatPage() {
         responseUrl={responseUrl}
         onReady={() => machineRef.current.applyServerState("READY")}
         onResponseEnded={() => {
-          setResponseUrl(null);
-          machineRef.current.applyServerState("IDLE");
+          // 播完一段：推进队首；队列排空 = 本轮全部说完（服务端 IDLE 在全部
+          // 出片后就已送达，这里以"播完"为准收束状态）
+          const willEmpty = responseQueue.length <= 1;
+          setResponseQueue((q) => q.slice(1));
+          if (willEmpty) machineRef.current.applyServerState("IDLE");
         }}
       />
 
