@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
@@ -68,6 +69,10 @@ class SessionRuntime:
         self._stt_started = False
         self._preroll = bytearray()  # VAD 触发前的滚动音频（防句首被裁）
         self._closed = False
+        # 时延观测锚点（§15.2）：停话时刻 / 本轮起点 / 各 generation ready 发送时刻
+        self._speech_stopped_at: float | None = None
+        self._turn_t0: float | None = None
+        self._ready_sent_at: dict[str, float] = {}
 
     # ---- 入口 ----
 
@@ -125,6 +130,8 @@ class SessionRuntime:
                 await self.cancel()  # 打断旧回答
             await self._set_state(SessionState.LISTENING)
         elif event is VadEvent.SPEECH_STOPPED:
+            self._speech_stopped_at = time.perf_counter()
+            registry.observe_latency("vad_end_ms", self.vad.last_silence_ms)
             await self.stt.finish()
             await self._set_state(SessionState.ACKNOWLEDGING)
 
@@ -134,6 +141,8 @@ class SessionRuntime:
         if not is_final:
             await self.send(ev.TranscriptUserPartial(text=text))
             return
+        if self._speech_stopped_at is not None:
+            registry.observe_latency("stt_final_ms", (time.perf_counter() - self._speech_stopped_at) * 1000)
         await self.send(ev.TranscriptUserFinal(text=text))
         self._stt_started = False
         await self._launch_turn(text)
@@ -145,8 +154,15 @@ class SessionRuntime:
             await self._invalidate_generation(reason="new_turn")
             self.turn_seq += 1
             turn_id = f"turn_{self.turn_seq:03d}"
+            self._turn_t0 = self._speech_stopped_at  # E2E 起点：停话时刻
             # 新一轮的第一个 generation 在 turn 任务内逐段创建
             self._turn_task = asyncio.create_task(self._run_turn(turn_id, user_text))
+
+    async def handle_client_ready(self, generation_id: str) -> None:
+        """客户端回报回答视频 canplay：观测 client_canplay_ms（§15.2）。"""
+        sent_at = self._ready_sent_at.pop(generation_id, None)
+        if sent_at is not None:
+            registry.observe_latency("client_canplay_ms", (time.perf_counter() - sent_at) * 1000)
 
     async def _run_turn(self, turn_id: str, user_text: str) -> None:
         """LLM 分段 → 逐段 TTS → LiveAct → Mux → 校验 → 通知（每步校验 generation 有效性）。"""

@@ -33,14 +33,21 @@ interface DialogTurn {
   text: string;
 }
 
+interface QueuedResponse {
+  url: string;
+  generationId: string;
+}
+
 export function ChatPage() {
   const navigate = useNavigate();
   const [state, setState] = useState<SessionState>("OFFLINE");
   const [stateMedia, setStateMedia] = useState<Record<string, string>>({});
   // 回答分段播放队列：服务端逐段产片、ready 即到即发，若直接覆盖 responseUrl
   // 会截断正在播放的上一段；排队后只有"播完"才推进队首，保证每段播完整。
-  const [responseQueue, setResponseQueue] = useState<string[]>([]);
-  const responseUrl = responseQueue[0] ?? null;
+  // queueRef 同步镜像：WS 回调/onResponseEnded 读最新队列，不依赖渲染闭包。
+  const [responseQueue, setResponseQueue] = useState<QueuedResponse[]>([]);
+  const queueRef = useRef<QueuedResponse[]>([]);
+  const responseUrl = responseQueue[0]?.url ?? null;
   const [history, setHistory] = useState<DialogTurn[]>([]);
   const [userPartial, setUserPartial] = useState("");
   const [micActive, setMicActive] = useState(false);
@@ -154,17 +161,23 @@ export function ChatPage() {
           return [...h, { role: "assistant", text: event.text }];
         });
         break;
-      case "response.video.ready":
-        setResponseQueue((q) => [...q, event.url]); // 入队；队首不变则播放器不受扰动
+      case "response.video.ready": {
+        queueRef.current = [...queueRef.current, { url: event.url, generationId: event.generation_id }];
+        setResponseQueue(queueRef.current);
+        setDebugStatus("分段队列", String(queueRef.current.length));
         break;
+      }
       case "response.cancelled":
-        setResponseQueue([]); // 打断/换轮：未播分段一并作废
+        queueRef.current = [];
+        setResponseQueue([]);
+        setDebugStatus("分段队列", "0"); // 打断/换轮：未播分段一并作废
         break;
       case "asset.fallback":
         setNotice("当前声音暂时不可用，已切换到备用声音");
         window.setTimeout(() => setNotice(null), 5000);
         break;
       case "error":
+        debugError("server", event.message, { code: event.code });
         setNotice(event.message);
         break;
       default:
@@ -211,13 +224,19 @@ export function ChatPage() {
         stateMedia={stateMedia}
         state={state}
         responseUrl={responseUrl}
-        onReady={() => machineRef.current.applyServerState("READY")}
+        onReady={() => {
+          machineRef.current.applyServerState("READY");
+          const head = queueRef.current[0];
+          if (head) socketRef.current?.sendReady(head.generationId); // client_canplay_ms 上报
+        }}
         onResponseEnded={() => {
           // 播完一段：推进队首；队列排空 = 本轮全部说完（服务端 IDLE 在全部
           // 出片后就已送达，这里以"播完"为准收束状态）
-          const willEmpty = responseQueue.length <= 1;
-          setResponseQueue((q) => q.slice(1));
-          if (willEmpty) machineRef.current.applyServerState("IDLE");
+          const next = queueRef.current.slice(1);
+          queueRef.current = next;
+          setResponseQueue(next);
+          setDebugStatus("分段队列", String(next.length));
+          if (next.length === 0) machineRef.current.applyServerState("IDLE");
         }}
       />
 

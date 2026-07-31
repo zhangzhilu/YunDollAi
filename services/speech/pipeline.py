@@ -75,7 +75,7 @@ class TurnPipeline:
                 for segment in self.segmenter.push(token):
                     if not should_continue():
                         break
-                    registry.observe_latency("first_segment_ms", (time.perf_counter() - started) * 1000)
+                    registry.observe_latency("llm_first_segment_ms", (time.perf_counter() - started) * 1000)
                     await emit(segment)
                 else:
                     # 350ms 无新 token 的 flush 由外层调度；这里在流自然间隔时处理

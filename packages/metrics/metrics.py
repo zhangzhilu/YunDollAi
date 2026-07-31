@@ -16,6 +16,7 @@ LATENCY_METRICS: tuple[str, ...] = (
     "vad_end_ms",
     "stt_final_ms",
     "llm_first_token_ms",
+    "llm_first_segment_ms",
     "first_segment_ms",
     "tts_ms",
     "liveact_ms",

@@ -9,6 +9,7 @@ import pytest
 from packages.config.settings import Settings
 from packages.contracts import events as ev
 from packages.contracts.enums import SessionState
+from packages.metrics.metrics import registry
 from services.liveact_worker.worker import create_worker
 from services.orchestrator.manager import OrchestratorManager
 from services.speech.llm import MockLLMProvider
@@ -232,3 +233,104 @@ async def test_preroll_buffer_is_bounded(tmp_path) -> None:
         await runtime.handle_pcm(_pcm_chunk("silence"))
     assert len(runtime._preroll) <= PREROLL_BYTES
     await manager.remove("session_preroll_bound")
+
+
+async def test_latency_anchors_observed_on_natural_turn(tmp_path) -> None:
+    """自然路径一轮（PCM→VAD→STT→分段出片）后 §15.2 延迟锚点全部落表。
+
+    first_segment_ms 是 E2E headline：停话时刻 → 首个回答视频就绪（不是 LLM 首段），
+    llm_first_segment_ms 只是它的子段。
+    """
+    registry.reset()
+    settings = make_settings(tmp_path)
+    worker = create_worker(settings)
+    await worker.warmup()
+    manager = OrchestratorManager(settings, worker)
+    collector = EventCollector()
+    runtime = await manager.create(
+        session_id="session_metrics",
+        snapshot=dict(SNAPSHOT, reference_image_path=_real_ref_image()),
+        send=collector,
+        stt=MockSTTProvider(STTConfig()),
+        llm=MockLLMProvider(),
+        tts=MockTTSProvider(tmp_path / "tts"),
+    )
+
+    for _ in range(5):
+        await runtime.handle_pcm(_pcm_chunk("speech"))  # 触发 VAD（min_speech 120ms）
+    for _ in range(16):
+        await runtime.handle_pcm(_pcm_chunk("silence"))  # 停话判定 450ms = 15×30ms
+    # VAD 回调是同步 create_task 派发（_on_vad_event），让出事件循环等停话处理完成
+    for _ in range(100):
+        if runtime._turn_task is not None:
+            break
+        await asyncio.sleep(0.02)
+    assert runtime._turn_task is not None, "停话后 MockSTT finish 应产生 final 并开轮"
+    await asyncio.wait_for(runtime._turn_task, timeout=60)
+
+    lat = registry.snapshot()["latencies"]
+    for name in ("vad_end_ms", "stt_final_ms", "llm_first_segment_ms", "tts_ms", "first_segment_ms"):
+        assert name in lat, f"{name} 应有观测；已有: {sorted(lat)}"
+    assert lat["first_segment_ms"]["max"] > 0
+    await manager.remove("session_metrics")
+
+
+async def test_client_ready_canplay_observed_exactly_once(tmp_path) -> None:
+    """input.ready 上报：已知 generation 计一次 client_canplay_ms；重复/未知 id 不计。"""
+    import time
+
+    registry.reset()
+    settings = make_settings(tmp_path)
+    worker = create_worker(settings)
+    await worker.warmup()
+    manager = OrchestratorManager(settings, worker)
+    collector = EventCollector()
+    runtime = await manager.create(
+        session_id="session_canplay",
+        snapshot=dict(SNAPSHOT),
+        send=collector,
+        stt=MockSTTProvider(STTConfig()),
+        llm=MockLLMProvider(),
+        tts=MockTTSProvider(tmp_path / "tts"),
+    )
+
+    runtime._ready_sent_at["generation_001_0"] = time.perf_counter() - 0.02
+    await runtime.handle_client_ready("generation_001_0")
+    await runtime.handle_client_ready("generation_001_0")  # 重复上报：锚点已弹出，不再计
+    await runtime.handle_client_ready("generation_404_x")  # 未知 id：不计
+
+    lat = registry.snapshot()["latencies"]
+    assert lat["client_canplay_ms"]["count"] == 1
+    assert lat["client_canplay_ms"]["max"] >= 15  # 锚点设在约 20ms 前
+    await manager.remove("session_canplay")
+
+
+async def test_segment_drop_counted_when_media_validation_fails(tmp_path, monkeypatch) -> None:
+    """校验失败的段必须丢弃且计入 segment_dropped_total——回答少一句要在指标里可见。"""
+    from services.media.validate import MediaValidationError, MediaValidationReport
+
+    async def _always_fail(path, **kwargs):
+        raise MediaValidationError(MediaValidationReport(path=str(path), errors=["注入失败: 丢段计数测试"]))
+
+    monkeypatch.setattr("services.orchestrator.turn.validate_media", _always_fail)
+    registry.reset()
+    settings = make_settings(tmp_path)
+    worker = create_worker(settings)
+    await worker.warmup()
+    manager = OrchestratorManager(settings, worker)
+    collector = EventCollector()
+    runtime = await manager.create(
+        session_id="session_drop",
+        snapshot=dict(SNAPSHOT, reference_image_path=_real_ref_image()),
+        send=collector,
+        stt=MockSTTProvider(STTConfig()),
+        llm=MockLLMProvider(),
+        tts=MockTTSProvider(tmp_path / "tts"),
+    )
+
+    await runtime._on_transcript("今天的天气怎么样", True)
+    await asyncio.wait_for(runtime._turn_task, timeout=60)
+
+    assert not collector.of_type(ev.ResponseVideoReady), "校验失败的段严禁发 ready"
+    assert registry.snapshot()["counters"].get("segment_dropped_total", 0) >= 1
+    await manager.remove("session_drop")

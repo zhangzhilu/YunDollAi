@@ -36,3 +36,18 @@ def test_short_noise_burst_does_not_trigger_start() -> None:
     vad.feed(pcm_frame(0))
     vad.feed(pcm_frame(0))
     assert events == []
+
+
+def test_last_silence_ms_recorded_on_stop() -> None:
+    """停话判定时的连续静音时长必须留痕（manager 的 vad_end_ms 观测数据源）。"""
+    vad = EnergyVad(VadConfig(min_speech_ms=60, min_silence_ms=90), lambda _e: None)
+    vad.feed(pcm_frame(8000))
+    assert vad.feed(pcm_frame(8000)) is VadEvent.SPEECH_STARTED
+    vad.feed(pcm_frame(0))
+    vad.feed(pcm_frame(0))
+    assert vad.feed(pcm_frame(0)) is VadEvent.SPEECH_STOPPED
+    assert vad.last_silence_ms == 90  # 3 帧 × 30ms，计数清零前留痕
+    # 新一轮语音不冲掉留痕（下次停话才更新）
+    vad.feed(pcm_frame(8000))
+    vad.feed(pcm_frame(8000))
+    assert vad.last_silence_ms == 90

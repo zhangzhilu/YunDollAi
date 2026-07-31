@@ -39,6 +39,7 @@ class BaseVad:
         self._in_speech = False
         self._speech_frames = 0
         self._silence_frames = 0
+        self.last_silence_ms = 0  # 最近一次停话判定的连续静音时长（ vad_end_ms 观测用）
 
     def feed(self, pcm: bytes) -> VadEvent | None:
         prob = self.frame_speech_probability(pcm)
@@ -70,6 +71,7 @@ class BaseVad:
                 if self._silence_frames * cfg.frame_ms >= cfg.min_silence_ms:
                     self._in_speech = False
                     self._speech_frames = 0
+                    self.last_silence_ms = self._silence_frames * cfg.frame_ms  # 计数清零前留痕
                     self._silence_frames = 0
                     event = VadEvent.SPEECH_STOPPED
             else:

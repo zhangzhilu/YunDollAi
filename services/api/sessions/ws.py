@@ -127,6 +127,8 @@ async def session_ws(websocket: WebSocket, session_id: str) -> None:
                     continue
                 if data.get("type") == "input.cancel":
                     await runtime.cancel()
+                elif data.get("type") == "input.ready":
+                    await runtime.handle_client_ready(str(data.get("generation_id", "")))
             elif message.get("type") == "websocket.disconnect":
                 break
     except WebSocketDisconnect:

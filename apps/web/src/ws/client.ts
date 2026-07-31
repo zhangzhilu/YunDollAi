@@ -80,6 +80,13 @@ export class SessionSocket {
     }
   }
 
+  /** 回答视频 canplay 上报：服务端据此统计 client_canplay_ms（§15.2） */
+  sendReady(generationId: string): void {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: "input.ready", generation_id: generationId }));
+    }
+  }
+
   close(): void {
     this.closedByUser = true;
     if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);

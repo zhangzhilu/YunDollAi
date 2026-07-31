@@ -14,7 +14,7 @@ from packages.contracts import events as ev
 from packages.contracts.enums import SessionState
 from packages.contracts.errors import AppError
 from packages.logging.logging import get_logger
-from packages.metrics.metrics import registry
+from packages.metrics.metrics import measure, registry
 from services.liveact_worker.worker import LiveActJob
 from services.media.mux import mux_response
 from services.media.validate import MediaValidationError, validate_media
@@ -101,6 +101,7 @@ class SegmentMediaProducer:
             try:
                 report = await validate_media(response_mp4, expected_fps=float(rt.settings.liveact_fps))
             except MediaValidationError as exc:
+                registry.incr("segment_dropped_total")  # 丢段：回答会少一句，必须在指标里可见
                 logger.error("media.validate.failed", generation=generation_id, errors=exc.report.errors)
                 response_mp4.unlink(missing_ok=True)
                 return
@@ -119,6 +120,10 @@ class SegmentMediaProducer:
                     emotion=plan.emotion,
                 )
             )
+            rt._ready_sent_at[generation_id] = time.perf_counter()  # client_canplay_ms 对时锚点
+            if self.segment_index == 1 and rt._turn_t0 is not None:
+                # E2E  headline：停话 → 首个回答视频就绪
+                registry.observe_latency("first_segment_ms", (time.perf_counter() - rt._turn_t0) * 1000)
             logger.info(
                 "segment.ready",
                 generation=generation_id,
@@ -136,7 +141,8 @@ class SegmentMediaProducer:
         rt = self.runtime
         voice_id = rt.snapshot.get("provider_voice_id") or "mock_voice_default_01"
         try:
-            return await rt.tts.synthesize(plan.reply, voice_id, plan.emotion.value, generation_id)
+            with measure("tts_ms"):
+                return await rt.tts.synthesize(plan.reply, voice_id, plan.emotion.value, generation_id)
         except Exception as exc:
             if not rt.settings.allow_custom_voice_fallback:
                 raise
