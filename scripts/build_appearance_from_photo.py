@@ -7,7 +7,9 @@
   preview/{preview_voice.wav,speaking_preview.mp4}
 
 裁切策略：OpenCV Haar 检测最大人脸 → 9:16 竖幅（人脸占比 ~13%，位于上 1/3），
-保证通过 image_pipeline 的 MIN_FACE_RATIO=0.08 校验。
+保证通过 image_pipeline 的 MIN_FACE_RATIO=0.08 校验。竖幅仅作 LiveAct 模型输入；
+浏览器展示的状态循环视频用完整原图（等比缩放至 1280x720，不裁切场景），
+遵循"用户上传什么比例的图就按原比例完整显示"。
 状态循环：静态照片 Ken Burns 微缩放（±2%），各状态相位/幅度不同以示区分。
 
 用法：python scripts/build_appearance_from_photo.py <照片> <输出包目录>
@@ -27,10 +29,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from generate_dev_assets import FPS, DURATION_S, encode_frames, synth_wav  # noqa: E402
 from services.image_pipeline.pipeline import OpenCVFaceDetector  # noqa: E402
 
-PORTRAIT = (416, 720)  # 9:16 竖幅
+PORTRAIT = (416, 720)  # 9:16 竖幅（LiveAct 模型输入）
 SQUARE = (512, 512)
+LANDSCAPE = (1280, 720)  # 浏览器展示的状态循环视频画幅（等比不裁切）
 TARGET_FACE_RATIO = 0.13  # 人脸面积占竖幅画幅目标比例
 ASPECT = PORTRAIT[0] / PORTRAIT[1]
+
+
+def fit_cover(img: Image.Image, size: tuple[int, int]) -> Image.Image:
+    """等比缩放至覆盖目标画幅后居中裁掉零头（不变形、不裁场景）。"""
+    scale = max(size[0] / img.width, size[1] / img.height)
+    scaled = img.resize((round(img.width * scale), round(img.height * scale)), Image.LANCZOS)
+    x0 = (scaled.width - size[0]) // 2
+    y0 = (scaled.height - size[1]) // 2
+    return scaled.crop((x0, y0, x0 + size[0], y0 + size[1]))
 
 
 def detect_face(img: Image.Image) -> tuple[int, int, int, int]:
@@ -115,20 +127,23 @@ def build(photo: Path, out: Path) -> None:
     square.save(out / "normalized" / "portrait_512x512.png")
     square.resize((256, 256), Image.LANCZOS).save(out / "thumbnail.webp", quality=82)
 
+    # 展示用底图：完整原图等比缩放（用户上传什么比例就按原比例显示）
+    landscape = fit_cover(img, LANDSCAPE)
+
     # 状态循环：idle 平静 / listening 专注(相位提前) / acknowledging 点头感(幅度大) / error 复用 idle
     for state, amp, phase in (
         ("idle", 0.012, 0.0),
         ("listening", 0.012, math.pi / 2),
         ("acknowledging", 0.022, 0.0),
     ):
-        encode_frames(ken_burns_frames(portrait, amp, phase), out / "states" / state / "loop_01.mp4")
-    encode_frames(ken_burns_frames(portrait, 0.012, 0.0), out / "states" / "error_fallback" / "loop_01.mp4")
+        encode_frames(ken_burns_frames(landscape, amp, phase), out / "states" / state / "loop_01.mp4")
+    encode_frames(ken_burns_frames(landscape, 0.012, 0.0), out / "states" / "error_fallback" / "loop_01.mp4")
 
     # 说话预览：微缩放画面 + 合成音轨（同 WAV 驱动播放的格式演练）
     preview_wav = out / "preview" / "preview_voice.wav"
     synth_wav(preview_wav, duration_s=2.0, base_hz=520.0)
     encode_frames(
-        ken_burns_frames(portrait, 0.02, 0.0),
+        ken_burns_frames(landscape, 0.02, 0.0),
         out / "preview" / "speaking_preview.mp4",
         extra_audio=preview_wav,
     )
