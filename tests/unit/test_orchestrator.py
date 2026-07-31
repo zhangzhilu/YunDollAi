@@ -148,3 +148,87 @@ def _real_ref_image() -> str:
     if not path.exists():
         pytest.skip("合成默认资产未生成（conftest seeded 夹具会生成）")
     return str(path)
+
+
+class RecordingSTT(MockSTTProvider):
+    """记录 STT 实际收到的字节流（MockSTT 只数块数，无法验证预滚内容）。"""
+
+    def __init__(self) -> None:
+        super().__init__(STTConfig())
+        self.fed: list[bytes] = []
+
+    async def feed(self, pcm: bytes) -> None:
+        self.fed.append(pcm)
+
+
+def _pcm_chunk(kind: str, n_samples: int = 480) -> bytes:
+    """30ms @16kHz int16：静音=全零；语音=200Hz 正弦（能量高、过零率低，VAD 必触发）。"""
+    import math
+    import struct
+
+    if kind == "silence":
+        return b"\x00" * (n_samples * 2)
+    return struct.pack(
+        f"<{n_samples}h",
+        *[int(6553 * math.sin(2 * math.pi * 200 * i / 16000)) for i in range(n_samples)],
+    )
+
+
+async def test_preroll_preserves_utterance_onset(tmp_path) -> None:
+    """VAD 触发前的音频必须经预滚缓冲灌给 STT（防句首被裁，AGENTS.md 必须测试 3 关联）。
+
+    时序：10 块静音（VAD 不触发，STT 应零接收）→ 5 块语音（第 4 块满足
+    min_speech_ms=120ms 触发）→ STT 收到的字节流 = 15 块原样拼接（顺序不变）。
+    """
+    settings = make_settings(tmp_path)
+    worker = create_worker(settings)
+    await worker.warmup()
+    manager = OrchestratorManager(settings, worker)
+    collector = EventCollector()
+    stt = RecordingSTT()
+
+    runtime = await manager.create(
+        session_id="session_preroll",
+        snapshot=dict(SNAPSHOT, reference_image_path=_real_ref_image()),
+        send=collector,
+        stt=stt,
+        llm=MockLLMProvider(),
+        tts=MockTTSProvider(tmp_path / "tts"),
+    )
+
+    silence = [_pcm_chunk("silence") for _ in range(10)]
+    speech = [_pcm_chunk("speech") for _ in range(5)]
+    for chunk in silence:
+        await runtime.handle_pcm(chunk)
+    assert stt.fed == [], "VAD 触发前不得向 STT 转发任何音频"
+
+    for chunk in speech:
+        await runtime.handle_pcm(chunk)
+    received = b"".join(stt.fed)
+    expected = b"".join(silence + speech)
+    assert received == expected, "STT 应收齐触发前预滚 + 触发后全部音频（句首不丢）"
+    await manager.remove("session_preroll")
+
+
+async def test_preroll_buffer_is_bounded(tmp_path) -> None:
+    """预滚缓冲有界：长时间静默只保留最近 600ms，内存不膨胀。"""
+    settings = make_settings(tmp_path)
+    worker = create_worker(settings)
+    await worker.warmup()
+    manager = OrchestratorManager(settings, worker)
+    collector = EventCollector()
+
+    runtime = await manager.create(
+        session_id="session_preroll_bound",
+        snapshot=dict(SNAPSHOT, reference_image_path=_real_ref_image()),
+        send=collector,
+        stt=RecordingSTT(),
+        llm=MockLLMProvider(),
+        tts=MockTTSProvider(tmp_path / "tts"),
+    )
+    from services.orchestrator.manager import PREROLL_BYTES
+
+    for _ in range(100):  # 100 × 960B = 96KB 静默，远超 600ms 窗口
+        await runtime.handle_pcm(_pcm_chunk("silence"))
+    assert len(runtime._preroll) <= PREROLL_BYTES
+    await manager.remove("session_preroll_bound")

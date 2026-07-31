@@ -19,6 +19,12 @@ from services.voice.providers import TTSProvider
 
 logger = get_logger(__name__)
 
+# 预滚缓冲（pre-roll）：VAD 从静音到判"发言开始"需要 min_speech_ms 起爆窗 +
+# 能量斜坡（实测 120-400ms），此期间若直接把 PCM 丢弃，句首音节永远到不了
+# ASR（转写总是少开头）。未发言期间持续缓存最近 600ms 音频，发言触发时先灌
+# 给 STT 再续流。
+PREROLL_BYTES = 16_000 * 2 * 600 // 1000  # 600ms × 16kHz int16 mono
+
 EventSender = Callable[[ev.WsEventBase], Awaitable[None]]
 
 
@@ -60,6 +66,7 @@ class SessionRuntime:
         )
         self.vad: BaseVad = create_vad(VadConfig(), self._on_vad_event, prefer_silero=False)
         self._stt_started = False
+        self._preroll = bytearray()  # VAD 触发前的滚动音频（防句首被裁）
         self._closed = False
 
     # ---- 入口 ----
@@ -81,7 +88,16 @@ class SessionRuntime:
             self._stt_started = True
         self.vad.feed(pcm)
         if self.vad._in_speech:
+            if self._preroll:
+                # 发言触发：先把触发前的预滚音频灌给 STT（保住句首），再续当前块
+                await self.stt.feed(bytes(self._preroll))
+                self._preroll.clear()
             await self.stt.feed(pcm)
+        else:
+            # 未发言：只进预滚缓冲（环形，只保留最近 600ms）
+            self._preroll.extend(pcm)
+            if len(self._preroll) > PREROLL_BYTES:
+                del self._preroll[: len(self._preroll) - PREROLL_BYTES]
 
     async def cancel(self) -> None:
         """用户打断：当前 generation 失效 + 取消任务 + 切回 LISTENING（§10.4）。"""
@@ -95,6 +111,7 @@ class SessionRuntime:
         await self._invalidate_generation(reason="session_close")
         await self.stt.close()
         self.vad.reset()
+        self._preroll.clear()
 
     # ---- VAD / STT 回调 ----
 
