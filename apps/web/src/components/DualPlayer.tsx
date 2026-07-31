@@ -4,6 +4,7 @@
 
 import { useEffect, useRef } from "react";
 import type { SessionState } from "../api/types";
+import { debugError, debugInfo, setDebugStatus } from "../debug/store";
 
 const CROSSFADE_MS = 100;
 
@@ -43,9 +44,15 @@ export function DualPlayer({ stateMedia, state, responseUrl, onResponseEnded, on
     const key = stateToMediaKey(state);
     const url = stateMedia[key] ?? stateMedia["idle"];
     if (url && !playerA.src.endsWith(url)) {
+      debugInfo("media", `播放器A ← ${key}`, { url });
+      setDebugStatus("播放器A", url);
       playerA.src = url;
       playerA.loop = true;
-      void playerA.play().catch(() => undefined);
+      void playerA.play().catch((err: unknown) => {
+        debugError("media", "播放器A play() 被拒", err instanceof Error ? err.message : String(err));
+      });
+    } else if (!url) {
+      debugError("media", `状态 ${key} 无可用媒体 URL`, { stateMedia });
     }
     // 用户发声（LISTENING 且正在播放 B）→ 立即停止 B（§10.3）
     if (state === "LISTENING" && showingBRef.current) {
@@ -108,8 +115,35 @@ export function DualPlayer({ stateMedia, state, responseUrl, onResponseEnded, on
 
   return (
     <div ref={containerRef} className="dual-player">
-      <video ref={playerARef} className="player player-a" muted playsInline autoPlay loop />
-      <video ref={playerBRef} className="player player-b" playsInline />
+      <video
+        ref={playerARef}
+        className="player player-a"
+        muted
+        playsInline
+        autoPlay
+        loop
+        onError={(e) => {
+          const v = e.currentTarget;
+          debugError("media", "播放器A 加载错误", {
+            src: v.currentSrc || v.src || "(未设置)",
+            code: v.error?.code,
+            message: v.error?.message,
+          });
+        }}
+      />
+      <video
+        ref={playerBRef}
+        className="player player-b"
+        playsInline
+        onError={(e) => {
+          const v = e.currentTarget;
+          debugError("media", "播放器B 加载错误", {
+            src: v.currentSrc || v.src || "(未设置)",
+            code: v.error?.code,
+            message: v.error?.message,
+          });
+        }}
+      />
       <style>{`
         .dual-player { position: relative; width: 100%; height: 100%; background: #14101c; overflow: hidden; }
         .player { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: opacity ${CROSSFADE_MS}ms ease; }

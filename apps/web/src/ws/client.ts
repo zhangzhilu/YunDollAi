@@ -2,6 +2,7 @@
 
 import type { ServerEvent } from "../api/types";
 import { loadTokens } from "../api/client";
+import { debugError, debugInfo, debugWarn, setDebugStatus } from "../debug/store";
 
 export type EventHandler = (event: ServerEvent) => void;
 
@@ -26,29 +27,47 @@ export class SessionSocket {
     const tokens = loadTokens();
     const protocol = location.protocol === "https:" ? "wss" : "ws";
     const url = `${protocol}://${location.host}/ws/v1/sessions/${this.sessionId}?token=${tokens?.access_token ?? ""}`;
+    debugInfo("ws", `连接 /ws/v1/sessions/${this.sessionId}（第 ${this.retries + 1} 次）`);
+    setDebugStatus("WS", "连接中…");
     this.ws = new WebSocket(url);
     this.ws.binaryType = "arraybuffer";
     this.ws.onopen = () => {
       this.retries = 0;
+      debugInfo("ws", "已连接");
+      setDebugStatus("WS", "已连接");
     };
     this.ws.onmessage = (msg) => {
       if (typeof msg.data === "string") {
         try {
-          this.onEvent(JSON.parse(msg.data) as ServerEvent);
+          const event = JSON.parse(msg.data) as ServerEvent;
+          // 高频部分转写不刷日志，避免刷屏
+          if (event.type !== "transcript.user.partial") {
+            debugInfo("ws", `← ${event.type}`, "state" in event ? { state: event.state } : undefined);
+          }
+          this.onEvent(event);
         } catch (err) {
           console.warn("[ws] 无法解析事件", err);
+          debugWarn("ws", "无法解析事件", String(msg.data).slice(0, 200));
         }
       }
     };
-    this.ws.onclose = () => {
-      if (this.closedByUser) return;
+    this.ws.onclose = (ev) => {
+      if (this.closedByUser) {
+        setDebugStatus("WS", "已关闭");
+        return;
+      }
       // 指数退避重连（1s → 2s → 4s … 上限 15s）
       const delay = Math.min(1000 * 2 ** this.retries, 15000);
       this.retries += 1;
+      debugWarn("ws", `连接关闭 code=${ev.code}，${delay}ms 后重连（第 ${this.retries} 次）`);
+      setDebugStatus("WS", `断开，${Math.round(delay / 1000)}s 后重连（第 ${this.retries} 次）`);
       this.reconnectTimer = window.setTimeout(() => this.open(), delay);
       this.onClose();
     };
-    this.ws.onerror = () => this.ws?.close();
+    this.ws.onerror = () => {
+      debugError("ws", "连接错误");
+      this.ws?.close();
+    };
   }
 
   sendPcm(chunk: ArrayBuffer): void {

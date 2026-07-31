@@ -44,8 +44,15 @@ async def create_session(
     user: models.User = Depends(get_current_user), session: AsyncSession = Depends(get_session)
 ) -> SessionOut:
     """创建会话：应用 pending → 锁定不可变资产快照。单用户单活跃会话。"""
-    if await profiles.has_active_session(session, user.id):
-        raise AppError(ErrorCode.CONFLICT, "已存在活跃会话（第一版限制单活跃会话）", http_status=409)
+    active_id = await profiles.active_session_id(session, user.id)
+    if active_id:
+        # detail 带现存会话 id：前端可 DELETE 后重试（自愈 StrictMode 竞态/异常残留）
+        raise AppError(
+            ErrorCode.CONFLICT,
+            "已存在活跃会话（第一版限制单活跃会话）",
+            detail={"session_id": active_id},
+            http_status=409,
+        )
     sess = await sessions.create_session(session, user)
     return _session_out(sess)
 

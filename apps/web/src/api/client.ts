@@ -1,5 +1,6 @@
 // REST 客户端：Bearer 认证 + 401 自动刷新 + 结构化错误
 
+import { debugError, debugInfo, debugWarn } from "../debug/store";
 import type { ApiError, TokenPair } from "./types";
 
 const TOKEN_KEY = "yundoll.tokens";
@@ -52,18 +53,38 @@ async function refreshTokens(): Promise<TokenPair | null> {
 }
 
 export async function apiFetch<T>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
+  const method = init.method ?? "GET";
+  const startedAt = performance.now();
   const tokens = loadTokens();
   const headers = new Headers(init.headers);
   if (tokens) headers.set("Authorization", `Bearer ${tokens.access_token}`);
   if (init.body && typeof init.body === "string" && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const resp = await fetch(path, { ...init, headers });
+  let resp: Response;
+  try {
+    resp = await fetch(path, { ...init, headers });
+  } catch (err) {
+    // 网络层失败（服务不可达/CORS/DNS），无 HTTP 状态码
+    debugError("api", `${method} ${path} 网络错误`, err instanceof Error ? err.message : String(err));
+    throw err;
+  }
+  const ms = Math.round(performance.now() - startedAt);
   if (resp.status === 401 && retry) {
+    debugWarn("api", `${method} ${path} → 401，尝试刷新 token 后重试`);
     const next = await refreshTokens();
     if (next) return apiFetch<T>(path, init, false);
   }
-  if (!resp.ok) throw await parseError(resp);
+  if (!resp.ok) {
+    const err = await parseError(resp);
+    debugError("api", `${method} ${path} → ${resp.status} ${err.code}`, {
+      message: err.message,
+      detail: err.detail,
+      ms,
+    });
+    throw err;
+  }
+  debugInfo("api", `${method} ${path} → ${resp.status} (${ms}ms)`);
   if (resp.status === 204) return undefined as T;
   return (await resp.json()) as T;
 }

@@ -76,11 +76,15 @@ async def _validate_pair(
     return appearance, voice
 
 
-async def has_active_session(session: AsyncSession, user_id: str) -> bool:
+async def active_session_id(session: AsyncSession, user_id: str) -> str | None:
     from sqlalchemy import select
 
     stmt = select(models.Session.id).where(models.Session.user_id == user_id, models.Session.ended.is_(False))
-    return (await session.execute(stmt)).scalar_one_or_none() is not None
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def has_active_session(session: AsyncSession, user_id: str) -> bool:
+    return await active_session_id(session, user_id) is not None
 
 
 async def update_selection(

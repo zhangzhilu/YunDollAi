@@ -5,10 +5,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { apiFetch } from "../api/client";
+import { apiFetch, ApiRequestError } from "../api/client";
+import { createSessionOnce } from "../api/session";
 import type { AppearanceDetail, ServerEvent, SessionOut, SessionState } from "../api/types";
 import { MicCapture } from "../audio/capture";
+import { DebugPanel } from "../components/DebugPanel";
 import { DualPlayer } from "../components/DualPlayer";
+import { debugError, debugInfo, setDebugStatus } from "../debug/store";
 import { FrontendStateMachine } from "../state/machine";
 import { SessionSocket } from "../ws/client";
 
@@ -39,6 +42,7 @@ export function ChatPage() {
   const [userPartial, setUserPartial] = useState("");
   const [micActive, setMicActive] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [debugOpen, setDebugOpen] = useState(false);
 
   const machineRef = useRef(new FrontendStateMachine());
   const socketRef = useRef<SessionSocket | null>(null);
@@ -52,25 +56,39 @@ export function ChatPage() {
     historyEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [history, userPartial]);
 
+  // 通知同步到调试面板状态区
+  useEffect(() => {
+    setDebugStatus("通知", notice);
+  }, [notice]);
+
   // 会话生命周期：创建 → 拉状态素材 → 建 WSS（逻辑与之前一致）
   useEffect(() => {
     const machine = machineRef.current;
-    machine.onChange((next) => setState(next));
+    machine.onChange((next) => {
+      setState(next);
+      setDebugStatus("状态机", next);
+    });
     machine.transition("WARMING_UP");
 
     let cancelled = false;
     (async () => {
       try {
-        const session = await apiFetch<SessionOut>("/api/v1/sessions", { method: "POST" });
+        debugInfo("session", "创建会话…");
+        const session = await createSessionOnce();
         if (cancelled) return;
         sessionRef.current = session;
+        const snapshot = session.snapshot as { appearance_asset_id: string; voice_asset_id?: string };
+        debugInfo("session", "会话已创建", { session_id: session.session_id, snapshot });
+        setDebugStatus("session_id", session.session_id);
+        setDebugStatus("形象", snapshot.appearance_asset_id);
+        if (snapshot.voice_asset_id) setDebugStatus("声音", snapshot.voice_asset_id);
 
-        const snapshot = session.snapshot as { appearance_asset_id: string };
         const appearance = await apiFetch<AppearanceDetail>(
           `/api/v1/catalog/appearances/${snapshot.appearance_asset_id}`,
         );
         if (cancelled) return;
         setStateMedia(appearance.state_media);
+        debugInfo("session", "状态素材已加载", appearance.state_media);
 
         const socket = new SessionSocket(session.session_id, handleServerEvent, () => {
           setNotice("连接中断，正在重连…");
@@ -79,6 +97,16 @@ export function ChatPage() {
         socket.connect();
       } catch (err) {
         console.error(err);
+        if (err instanceof ApiRequestError) {
+          debugError("session", "会话创建失败", {
+            status: err.status,
+            code: err.code,
+            message: err.message,
+            detail: err.detail,
+          });
+        } else {
+          debugError("session", "会话创建失败（非 API 错误）", err instanceof Error ? err.message : String(err));
+        }
         machineRef.current.transition("ERROR");
         setNotice("会话创建失败，请重新进入");
       }
@@ -145,13 +173,16 @@ export function ChatPage() {
     if (micRef.current.active) {
       await micRef.current.stop();
       setMicActive(false);
+      setDebugStatus("麦克风", "关");
       return;
     }
     try {
       await micRef.current.start((chunk) => socketRef.current?.sendPcm(chunk));
       setMicActive(true);
+      setDebugStatus("麦克风", "开");
     } catch (err) {
       console.error(err);
+      debugError("mic", "麦克风启动失败", err instanceof Error ? err.message : String(err));
       setNotice("麦克风权限被拒绝或不可用（需要 localhost 或 HTTPS）");
       window.setTimeout(() => setNotice(null), 4000);
     }
@@ -186,9 +217,19 @@ export function ChatPage() {
 
       {/* 左侧窄栏：配置入口 + 对话历史（纯文字，无框） */}
       <aside className="side-rail">
-        <button className="text-action rail-config" onClick={() => navigate("/settings")}>
-          配置
-        </button>
+        <div className="rail-actions">
+          <button className="text-action rail-config" onClick={() => navigate("/settings")}>
+            配置
+          </button>
+          {import.meta.env.DEV && (
+            <button
+              className={`text-action rail-debug ${debugOpen ? "active" : ""}`}
+              onClick={() => setDebugOpen((v) => !v)}
+            >
+              DEBUG
+            </button>
+          )}
+        </div>
         <div className="rail-history">
           {history.map((turn, i) => (
             <p key={i} className={turn.role === "assistant" ? "line-assistant" : "line-user"}>
@@ -201,6 +242,8 @@ export function ChatPage() {
       </aside>
 
       {notice && <div className="floating-notice">{notice}</div>}
+
+      {import.meta.env.DEV && debugOpen && <DebugPanel onClose={() => setDebugOpen(false)} />}
 
       {/* 底部中央：Siri 风格圆环 + 纯文字状态/打断 */}
       <div className="orb-dock">
