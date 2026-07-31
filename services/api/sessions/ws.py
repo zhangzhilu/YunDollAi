@@ -101,6 +101,8 @@ async def session_ws(websocket: WebSocket, session_id: str) -> None:
                 base_url=settings.llm_base_url,
                 api_key=settings.llm_api_key,
                 model=settings.llm_model,
+                temperature=settings.llm_temperature,
+                reasoning_effort=settings.llm_reasoning_effort,
             )
         ),
         tts=create_tts_provider(

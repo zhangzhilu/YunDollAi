@@ -19,6 +19,7 @@ class LLMConfig:
     model: str = ""
     temperature: float = 0.7
     max_tokens: int = 220  # 限制回答长度，控制 LiveAct 生成成本
+    reasoning_effort: str = "low"  # kimi-k3 等推理模型：压低思考量，避免思考 token 吃光 max_tokens 导致空回复；空字符串表示不传
 
 
 @dataclass
@@ -105,6 +106,8 @@ class OpenAICompatibleLLM(LLMProvider):
             "max_tokens": self.config.max_tokens,
             "stream": True,
         }
+        if self.config.reasoning_effort:
+            payload["reasoning_effort"] = self.config.reasoning_effort
         async with (
             httpx.AsyncClient(base_url=self.config.base_url, timeout=60) as client,
             client.stream(

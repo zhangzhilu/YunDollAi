@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     llm_base_url: str = ""
     llm_api_key: str = ""
     llm_model: str = ""
+    llm_temperature: float = 1.0  # kimi-k3 只允许 temperature=1
+    llm_reasoning_effort: str = "low"  # 语音对话低延迟：kimi-k3 默认 max 会吃光 max_tokens 导致空回复
 
     # STT
     stt_provider: str = "paraformer"
