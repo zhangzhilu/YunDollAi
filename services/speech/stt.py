@@ -82,15 +82,27 @@ class RemoteSTTProvider(STTProvider):
 
     async def finish(self) -> None:
         """MVP：整段提交识别（短轮次延迟可接受）；流式升级留待后续。"""
+        import io
+        import wave
+
         import httpx
 
         if not self._cb or not self._buffer:
             return
+        # feed() 合同是裸 16kHz int16 单声道 PCM；上传前必须包 WAV 头，
+        # 否则服务端按标准 WAV 解析会失败（Qwen3-ASR 微服务虽兼容裸 PCM，但
+        # 合同应对齐 OpenAI Whisper API，保证可换到任意第三方服务）。
+        wav_buf = io.BytesIO()
+        with wave.open(wav_buf, "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(16000)
+            wav.writeframes(bytes(self._buffer))
         async with httpx.AsyncClient(base_url=self.config.base_url, timeout=30) as client:
             resp = await client.post(
                 "/v1/audio/transcriptions",
                 headers={"Authorization": f"Bearer {self.config.api_key}"},
-                files={"file": ("audio.wav", bytes(self._buffer), "audio/wav")},
+                files={"file": ("audio.wav", wav_buf.getvalue(), "audio/wav")},
                 data={"language": self.config.language},
             )
             resp.raise_for_status()
