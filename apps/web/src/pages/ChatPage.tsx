@@ -1,4 +1,7 @@
-// 对话页：麦克风 + WSS + 状态机 + 双播放器 + 字幕 + 打断（§2.7、§10）
+// 对话页（沉浸式版，按 界面.png 设计）：
+// 整个背景 = 人物视频；左侧窄栏纯文字（配置入口 + 对话历史）；
+// 底部中央 Siri 风格圆形对话钮；全部无按钮框/文本框，仅文字与光圈。
+// 业务逻辑不变：麦克风 PCM 上行 + WSS 事件 + 状态机 + 双播放器（§2.7、§10.3）。
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -6,31 +9,34 @@ import { apiFetch } from "../api/client";
 import type { AppearanceDetail, ServerEvent, SessionOut, SessionState } from "../api/types";
 import { MicCapture } from "../audio/capture";
 import { DualPlayer } from "../components/DualPlayer";
-import { Subtitles } from "../components/Subtitles";
 import { FrontendStateMachine } from "../state/machine";
 import { SessionSocket } from "../ws/client";
 
-const STATE_LABELS: Record<SessionState, string> = {
+const STATE_TEXT: Record<SessionState, string> = {
   OFFLINE: "离线",
-  WARMING_UP: "预热中…",
-  IDLE: "待机",
-  LISTENING: "正在聆听",
-  ACKNOWLEDGING: "收到",
-  PREPARING: "正在准备回答…",
-  READY: "即将回答",
-  SPEAKING: "正在回答",
-  INTERRUPTED: "已打断",
-  ERROR: "出了点问题",
+  WARMING_UP: "正在唤醒…",
+  IDLE: "点一下圆环，开始说话",
+  LISTENING: "正在聆听…",
+  ACKNOWLEDGING: "嗯，我在",
+  PREPARING: "正在想…",
+  READY: "",
+  SPEAKING: "",
+  INTERRUPTED: "",
+  ERROR: "出了点问题，再试一次",
 };
+
+interface DialogTurn {
+  role: "user" | "assistant";
+  text: string;
+}
 
 export function ChatPage() {
   const navigate = useNavigate();
   const [state, setState] = useState<SessionState>("OFFLINE");
   const [stateMedia, setStateMedia] = useState<Record<string, string>>({});
   const [responseUrl, setResponseUrl] = useState<string | null>(null);
+  const [history, setHistory] = useState<DialogTurn[]>([]);
   const [userPartial, setUserPartial] = useState("");
-  const [userFinal, setUserFinal] = useState("");
-  const [assistant, setAssistant] = useState("");
   const [micActive, setMicActive] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -38,8 +44,15 @@ export function ChatPage() {
   const socketRef = useRef<SessionSocket | null>(null);
   const micRef = useRef(new MicCapture());
   const sessionRef = useRef<SessionOut | null>(null);
+  const assistantOpenRef = useRef(false); // 当前是否有一条未说完的 assistant 轮次
+  const historyEndRef = useRef<HTMLDivElement>(null);
 
-  // 状态机 → React 状态
+  // 历史自动滚到底部
+  useEffect(() => {
+    historyEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [history, userPartial]);
+
+  // 会话生命周期：创建 → 拉状态素材 → 建 WSS（逻辑与之前一致）
   useEffect(() => {
     const machine = machineRef.current;
     machine.onChange((next) => setState(next));
@@ -48,12 +61,10 @@ export function ChatPage() {
     let cancelled = false;
     (async () => {
       try {
-        // 1) 创建会话（服务端锁定资产快照）
         const session = await apiFetch<SessionOut>("/api/v1/sessions", { method: "POST" });
         if (cancelled) return;
         sessionRef.current = session;
 
-        // 2) 拉取会话人物的状態素材（Player A）
         const snapshot = session.snapshot as { appearance_asset_id: string };
         const appearance = await apiFetch<AppearanceDetail>(
           `/api/v1/catalog/appearances/${snapshot.appearance_asset_id}`,
@@ -61,7 +72,6 @@ export function ChatPage() {
         if (cancelled) return;
         setStateMedia(appearance.state_media);
 
-        // 3) 建立 WSS
         const socket = new SessionSocket(session.session_id, handleServerEvent, () => {
           setNotice("连接中断，正在重连…");
         });
@@ -91,23 +101,30 @@ export function ChatPage() {
     switch (event.type) {
       case "state.changed":
         machine.applyServerState(event.state);
-        if (event.state === "IDLE") {
-          setAssistant("");
-          setUserFinal("");
-        }
+        if (event.state === "IDLE") assistantOpenRef.current = false;
         break;
       case "transcript.user.partial":
         setUserPartial(event.text);
         break;
       case "transcript.user.final":
-        setUserFinal(event.text);
         setUserPartial("");
+        assistantOpenRef.current = false; // 新一轮：下一条 assistant 另起一段
+        setHistory((h) => [...h, { role: "user", text: event.text }]);
         break;
       case "transcript.assistant":
-        setAssistant(event.text);
+        setHistory((h) => {
+          if (assistantOpenRef.current && h.length > 0 && h[h.length - 1].role === "assistant") {
+            // 同一轮的分段追加（流式）
+            const next = [...h];
+            next[next.length - 1] = { role: "assistant", text: next[next.length - 1].text + event.text };
+            return next;
+          }
+          assistantOpenRef.current = true;
+          return [...h, { role: "assistant", text: event.text }];
+        });
         break;
       case "response.video.ready":
-        setResponseUrl(event.url); // 交给 Player B 预加载，canplay 后才切换（§9.1）
+        setResponseUrl(event.url); // 交给 Player B 预加载，canplay 后才切换（§10.3）
         break;
       case "response.cancelled":
         setResponseUrl(null);
@@ -135,17 +152,27 @@ export function ChatPage() {
       setMicActive(true);
     } catch (err) {
       console.error(err);
-      setNotice("麦克风权限被拒绝或不可用（需要 HTTPS 与授权）");
+      setNotice("麦克风权限被拒绝或不可用（需要 localhost 或 HTTPS）");
+      window.setTimeout(() => setNotice(null), 4000);
     }
   }, []);
 
   const interrupt = useCallback(() => {
-    socketRef.current?.sendCancel(); // 前端立即停止由状态事件驱动
+    socketRef.current?.sendCancel();
     machineRef.current.applyServerState("LISTENING");
   }, []);
 
+  const speakingLike = state === "SPEAKING" || state === "PREPARING" || state === "READY";
+  const orbClass = [
+    "siri-orb",
+    micActive && state === "LISTENING" ? "orb-listening" : "",
+    speakingLike ? "orb-speaking" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   return (
-    <div className="chat-page">
+    <div className="chat-page immersive">
       <DualPlayer
         stateMedia={stateMedia}
         state={state}
@@ -156,30 +183,41 @@ export function ChatPage() {
           machineRef.current.applyServerState("IDLE");
         }}
       />
-      <Subtitles userPartial={userPartial} userFinal={userFinal} assistant={assistant} />
 
-      <header className="chat-header">
-        <button className="link" onClick={() => navigate("/library")}>
-          角色库
+      {/* 左侧窄栏：配置入口 + 对话历史（纯文字，无框） */}
+      <aside className="side-rail">
+        <button className="text-action rail-config" onClick={() => navigate("/settings")}>
+          配置
         </button>
-        <span className={`state-badge state-${state.toLowerCase()}`}>{STATE_LABELS[state]}</span>
-        <button className="link" onClick={() => navigate("/settings")}>
-          设置
-        </button>
-      </header>
+        <div className="rail-history">
+          {history.map((turn, i) => (
+            <p key={i} className={turn.role === "assistant" ? "line-assistant" : "line-user"}>
+              {turn.text}
+            </p>
+          ))}
+          {userPartial && <p className="line-user line-partial">{userPartial}</p>}
+          <div ref={historyEndRef} />
+        </div>
+      </aside>
 
-      {notice && <div className="notice">{notice}</div>}
+      {notice && <div className="floating-notice">{notice}</div>}
 
-      <footer className="chat-controls">
-        <button className={`mic-button ${micActive ? "active" : ""}`} onClick={() => void toggleMic()}>
-          {micActive ? "🎙️ 停止说话" : "🎤 开始说话"}
-        </button>
-        {(state === "SPEAKING" || state === "PREPARING" || state === "READY") && (
-          <button className="interrupt-button" onClick={interrupt}>
+      {/* 底部中央：Siri 风格圆环 + 纯文字状态/打断 */}
+      <div className="orb-dock">
+        {speakingLike && (
+          <button className="text-action interrupt-text" onClick={interrupt}>
             打断
           </button>
         )}
-      </footer>
+        <button
+          className={orbClass}
+          onClick={() => void toggleMic()}
+          aria-label={micActive ? "停止说话" : "开始说话"}
+        >
+          <span className="orb-core" />
+        </button>
+        <span className="orb-caption">{STATE_TEXT[state]}</span>
+      </div>
     </div>
   );
 }
