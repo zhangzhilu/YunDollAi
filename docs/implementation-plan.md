@@ -27,7 +27,7 @@
 | 5.1 | 编译 SageAttention v2.2.0 + lightx2v_kernel（sm_120a）+ flash-attn 2.8.3 wheel + 卸载 xformers + SP 补丁（`LIVEACT_SP_ATTN`）——坑全记在 LOCKS.md「FP4 编译要点 / 运行时依赖修正」 | ✅ 2026-07-31 |
 | 5.2 | FP4 冒烟（单卡 + 双卡）：416×720 24fps 出片成功，实测下表 | ✅ 2026-07-31 |
 | 5.3 | 基准矩阵（单卡/双卡 × FP4/FP8 × offload 档位 × fps 24/16）——**2026-07-31 用户拍板跳过**，生产配置直接定稿（见下），矩阵降级为演示后优化项 | ⏩ 降级 |
-| 5.4 | 服务化（127.0.0.1 端口模式）接入 provider 接口替换 mock | ⬜ |
+| 5.4 | 服务化（127.0.0.1 端口模式）接入 provider 接口替换 mock | ✅ 2026-07-31 |
 | 5.5 | 端到端真实对话验收 + stage-5-report | ⬜ |
 
 **5.2 实测（2026-07-31，6 秒音频冒烟，稳态剔除 torch.compile 预热）：**
@@ -51,6 +51,18 @@
 
 性能预期（官方数据）：单卡 5090 FP8 ≈ 6 FPS，双 H100 ≈ 20 FPS。对话流按分段生成 + 前端排队播放设计（已支持），RIFE×2 已拍板进关键路径（见上）。
 
+**5.4 实测（2026-07-31，c78367c，fps=12 + RIFE×2 定稿配置）：**
+
+| 指标 | 实测 |
+| --- | --- |
+| 稳态块耗时（2.67s 视频/块） | 2.6–2.7s（有效出片 ≈23 FPS 近实时） |
+| RIFE×2（6s 段，75→149 帧） | 1.4–2.0s |
+| uint8 导出（169 帧） | 2.6s（GPU 归一化后；修复前 CPU 单线程 bf16 ~30s） |
+| 预热（含 torch.compile，缓存热） | 154s（冷 248s） |
+| 取消 | 块边界生效，双 rank 同步退出无 NCCL 挂死 |
+| 双卡共存显存 | GPU0=LiveAct+ASR 28.3GB / GPU1=LiveAct+TTS 27.8GB（32GB 卡） |
+| API 全链路健康 | `/api/v1/health` 全 ready（precision=fp4, mock=false） |
+
 ## 当前阻塞项（WAITING FOR USER / 外部条件）
 
 | # | 阻塞项 | 影响阶段 | 需要 |
@@ -68,6 +80,6 @@
 
 ## 下一步
 
-执行阶段 5 子步骤 **5.4（服务化）→ 5.5（端到端验收 = 演示）**，2026-07-31 用户拍板跳过 5.3 全矩阵、演示优先：LiveAct 常驻进程 + 启动预热（torch.compile 首块 90–127s，禁止冷启动）+ 127.0.0.1 端口服务 + RIFE×2 管线，替换 mock provider，尽快走通浏览器端到端真实出片演示；演示后迭代优化（补基准矩阵、offload 档位、RIFE 档位、干扰实测），过程中每步与用户对齐防跑偏。阶段 4（自定义照片与声音）在阶段 5 之后或并行择机：声音克隆候选 = OmniVoice（0.8B，情感标签 [laughter]/[sigh] 等 + 3–10 秒零样本克隆，Apache-2.0，注意 vllm-omni bug #3954 会念出标签文本，须用官方仓库）vs Qwen3-TTS-Base，试听对比后选型；LiveAct 出片固定 416×720 竖版（官方规格），自定义照片管线设计接受此前提。
+执行阶段 5 子步骤 **5.5（端到端验收 = 演示）**：5.4 服务化已完成（2026-07-31，c78367c）——LiveAct 常驻进程 + 启动预热 + 127.0.0.1:10098 + RIFE×2 管线（fps12→24）均已落地并替换 mock provider，双卡共存实测健康。下一步浏览器端到端真实出片演示：用户语音 → ASR → Kimi → TTS → LiveAct 真实分段出片 → 播放，观察 DEBUG 时延瀑布与音画同步；演示后迭代优化（补基准矩阵、offload 档位、RIFE 档位、干扰实测），过程中每步与用户对齐防跑偏。演示路径：`make speech-up && make liveact-up && make seed && make dev` + `cd apps/web && npm run dev -- --host` → http://127.0.0.1:5173（等 liveact /health ready 后再开 API）。阶段 4（自定义照片与声音）在阶段 5 之后或并行择机：声音克隆候选 = OmniVoice（0.8B，情感标签 [laughter]/[sigh] 等 + 3–10 秒零样本克隆，Apache-2.0，注意 vllm-omni bug #3954 会念出标签文本，须用官方仓库）vs Qwen3-TTS-Base，试听对比后选型；LiveAct 出片固定 416×720 竖版（官方规格），自定义照片管线设计接受此前提。
 
 真实链路演示（全 Provider 就绪）：`make speech-up && make seed && make dev` + `cd apps/web && npm run dev`，浏览器打开 http://127.0.0.1:5173 注册即达对话页，可走完整语音对话（STT→Kimi→TTS→mock LiveAct 出片）。
