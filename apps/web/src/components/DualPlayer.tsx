@@ -149,8 +149,8 @@ export function DualPlayer({ stateMedia, state, responseUrl, onResponseEnded, on
         }}
       />
       <style>{`
-        .dual-player { position: relative; width: 100%; height: 100%; background: #14101c; overflow: hidden; }
-        .player { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: opacity ${CROSSFADE_MS}ms ease; }
+        .dual-player { position: relative; width: 100%; height: 100%; background: radial-gradient(ellipse at 50% 42%, #241a33 0%, #14101c 72%); overflow: hidden; }
+        .player { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; transition: opacity ${CROSSFADE_MS}ms ease; }
         .player-b { opacity: 0; }
       `}</style>
     </div>
