@@ -2,16 +2,16 @@ asset_id: appearance_default_01
 kind: appearance
 source_type: SYSTEM_DEFAULT
 version: 1
-license_ref: synthetic-dev-placeholder
-source_desc: scripts/generate_dev_assets.py 程序化合成，正式演示前必须替换
+license_ref: user-provided-test-image
+source_desc: 用户提供的测试照片（test01/test02.png），仅用于内部开发演示；对外公开展示前须确认肖像授权（docs/asset-authoring.md）
 files:
-  normalized/portrait_416x720.png: 97d291a7a8109b3599aa2bc35fd8ff669828696871031643adb8e1606a9fa61c
-  normalized/portrait_512x512.png: 8a0f508aed297109a542a4225e4bd425e8fa76116d28157b7d34a3c006e8f9ae
+  normalized/portrait_416x720.png: 29c02e95253b5f2846d75d027f7dceddddede64b1835ab3f33166caa93983534
+  normalized/portrait_512x512.png: 6d8eac3f664376946a40f9602ca2b750c489a8d428b6e3d78d2c089078d85ed5
   preview/preview_voice.wav: c02432f6ee9528ad2b2d3adff5b03358af49b4ca4529f706afb01f8b9bf646af
-  preview/speaking_preview.mp4: 93448e902097eb51568bbe5c485f9ff59a3e4f6cd1c0291695bddf94ea928026
-  source.jpg: f3f8ce4fa142e6c364ade3d0838fdcec1be0ba382a69d912a1ea5a945912278a
-  states/acknowledging/loop_01.mp4: d319ac074a0ca7363492a5e6c4b8d4390c24ac24b8302cf831993626fe1d5803
-  states/error_fallback/loop_01.mp4: 2fc08d1b1a21581b1f6c7479c06760d6ffebf6e39b57e1feddbadfcee9eb123a
-  states/idle/loop_01.mp4: 2fc08d1b1a21581b1f6c7479c06760d6ffebf6e39b57e1feddbadfcee9eb123a
-  states/listening/loop_01.mp4: e919f2991441b252e522f03019bef003909dc70361ddf4f0f9dd1bf596ec6dc7
-  thumbnail.webp: 0d58bc92250e01b286c19b7ef0f919b9ec5e268e0ee88bf31f9f1c136325f36b
+  preview/speaking_preview.mp4: 25359e11740fca622f38ce715b9824bc0137a2845dae1cc0e1bcad865d519cd7
+  source.jpg: 4f564677637b71b572dc5390cf4f26a23fc62b09c7da1434d211d5cfce09d155
+  states/acknowledging/loop_01.mp4: 61692832fd4d3a411209847a09c9d88cdd8fde1c452f0d054b7e76b5a46e29b5
+  states/error_fallback/loop_01.mp4: 1f6709f38187b3351b205753fb31cd7c27809507b95198f1188a828e0eff5735
+  states/idle/loop_01.mp4: 1f6709f38187b3351b205753fb31cd7c27809507b95198f1188a828e0eff5735
+  states/listening/loop_01.mp4: dad94bf43c526a4d24593243cbbb983202be9c22a9664cc34c29c9fdbbd60082
+  thumbnail.webp: 424edd895bf0e6d1f00007aa358ca66af5fad7a874787e436b7bdd2dcef0d07c
