@@ -49,6 +49,8 @@ export function DualPlayer({ stateMedia, state, responseUrl, onResponseEnded, on
       playerA.src = url;
       playerA.loop = true;
       void playerA.play().catch((err: unknown) => {
+        // AbortError = play() 被后续 pause()/换源打断（B 上屏淡化后 pause A 是设计动作），非故障
+        if (err instanceof DOMException && err.name === "AbortError") return;
         debugError("media", "播放器A play() 被拒", err instanceof Error ? err.message : String(err));
       });
     } else if (!url) {
