@@ -1,7 +1,9 @@
-.PHONY: doctor seed dev test test-unit test-integration test-media test-e2e fmt lint web-dev web-build
+.PHONY: doctor seed dev test test-unit test-integration test-media test-e2e fmt lint web-dev web-build speech-up speech-down
 
 PYTHON ?= python
 PYTEST ?= pytest
+ASR_PYTHON ?= /usr/local/miniconda3/envs/yundoll-asr/bin/python
+TTS_PYTHON ?= /usr/local/miniconda3/envs/yundoll-tts/bin/python
 
 doctor:        ## 阶段0：环境检查（GPU/内存/磁盘/ffmpeg/redis）
 	$(PYTHON) scripts/doctor.py
@@ -14,6 +16,15 @@ dev:           ## 本地开发：api(8000)
 
 web-dev:       ## 前端开发服务器
 	cd apps/web && npm run dev
+
+speech-up:     ## 启动本地语音微服务：Qwen3-ASR(10096) + Qwen3-TTS(10097)
+	@mkdir -p data/logs
+	nohup $(ASR_PYTHON) services/speech/qwen_asr_server.py > data/logs/asr.log 2>&1 &
+	nohup $(TTS_PYTHON) services/voice/qwen_tts_server.py > data/logs/tts.log 2>&1 &
+
+speech-down:   ## 停止本地语音微服务
+	-pkill -f qwen_asr_server.py
+	-pkill -f qwen_tts_server.py
 
 web-build:     ## 前端构建
 	cd apps/web && npm run build

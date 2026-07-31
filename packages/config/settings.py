@@ -98,15 +98,26 @@ class Settings(BaseSettings):
         return self.app_env == "production"
 
     def validate_provider_keys(self) -> list[str]:
-        """返回缺失的 Provider 配置说明（用于健康检查与启动日志，不泄露密钥本身）。"""
+        """返回缺失的 Provider 配置说明（用于健康检查与启动日志，不泄露密钥本身）。
+
+        本地微服务（loopback base_url，如 Qwen3-ASR/Qwen3-TTS）不做鉴权，免密钥。
+        """
         missing: list[str] = []
         if not self.llm_api_key:
             missing.append("LLM_API_KEY")
-        if self.tts_provider != "mock" and not self.tts_api_key:
+        if self.tts_provider != "mock" and not self.tts_api_key and not _is_loopback(self.tts_base_url):
             missing.append("TTS_API_KEY")
-        if self.stt_provider not in {"mock", "paraformer-local"} and not self.stt_api_key:
+        if (
+            self.stt_provider not in {"mock", "paraformer-local"}
+            and not self.stt_api_key
+            and not _is_loopback(self.stt_base_url)
+        ):
             missing.append("STT_API_KEY")
         return missing
+
+
+def _is_loopback(url: str) -> bool:
+    return url.startswith(("http://127.0.0.1", "http://localhost", "https://127.0.0.1", "https://localhost"))
 
 
 @lru_cache

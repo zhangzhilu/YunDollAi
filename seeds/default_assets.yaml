@@ -8,31 +8,37 @@
 
 appearances:
   - asset_id: appearance_default_01
-    name: "小芸（合成占位形象）"
+    name: "小芸（测试形象·坐姿）"
     source_type: SYSTEM_DEFAULT
     is_default: true
     package_dir: seeds/assets/appearances/default_01
     manifest: seeds/assets/appearances/default_01/manifest.yaml
+  - asset_id: appearance_preset_test01
+    name: "小芸·侧卧（测试形象）"
+    source_type: SYSTEM_PRESET
+    is_default: false
+    package_dir: seeds/assets/appearances/test01
+    manifest: seeds/assets/appearances/test01/manifest.yaml
 
 voices:
   - asset_id: voice_default_01
-    name: "小芸·默认声（合成占位）"
+    name: "小芸·默认声（Qwen3-TTS Serena）"
     source_type: SYSTEM_DEFAULT
     is_default: true
-    provider: mock
-    provider_voice_id: mock_voice_default_01
+    provider: remote
+    provider_voice_id: Serena
     language: zh-CN
-    tags: ["温柔", "默认", "合成占位"]
+    tags: ["温柔", "默认", "Qwen3-TTS 预置音色"]
     package_dir: seeds/assets/voices/default_01
     sample_files: ["sample_01.wav"]
   - asset_id: voice_fallback_01
-    name: "备用·低语声（合成占位）"
+    name: "备用·明亮声（Qwen3-TTS Vivian）"
     source_type: SYSTEM_PRESET
     is_default: false
     is_fallback: true
-    provider: mock
-    provider_voice_id: mock_voice_fallback_01
+    provider: remote
+    provider_voice_id: Vivian
     language: zh-CN
-    tags: ["备用", "合成占位"]
+    tags: ["备用", "Qwen3-TTS 预置音色"]
     package_dir: seeds/assets/voices/fallback_01
     sample_files: ["sample_01.wav"]

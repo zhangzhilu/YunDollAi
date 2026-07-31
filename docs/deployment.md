@@ -5,19 +5,21 @@
 ## 1. 环境隔离
 
 ```text
-conda env: yundoll   → api / orchestrator / media / image_pipeline（Python 3.12）
-conda env: speech    → VAD / STT / Provider 适配
-conda env: liveact   → SoulX-LiveAct（Python 3.10，官方锁定 requirements）
-conda env: qwen3-tts → 可选本地 TTS 实验
+conda env: yundoll     → api / orchestrator / media / image_pipeline（Python 3.12）
+conda env: yundoll-asr → Qwen3-ASR-1.7B STT 微服务（127.0.0.1:10096，transformers==4.57.6）
+conda env: yundoll-tts → Qwen3-TTS-12Hz-1.7B-CustomVoice 微服务（127.0.0.1:10097，transformers==4.57.3）
+conda env: liveact     → SoulX-LiveAct（Python 3.10，官方锁定 requirements）
 Docker Compose       → web / api / redis / caddy
 ```
+
+> ASR/TTS 必须分属两个 env：qwen-asr 与 qwen-tts 分别钉死 transformers==4.57.6 / ==4.57.3，无法共存。
 
 ## 2. 启动顺序（开机自启）
 
 ```text
 Ubuntu 启动
   → docker compose up -d（redis + api + web + caddy）
-  → systemd: yundoll-speech.service
+  → systemd: yundoll-asr.service + yundoll-tts.service（阶段8 落地，开发期用 `make speech-up`）
   → systemd: yundoll-liveact.service（加载模型 → 固定素材预热）
   → /api/v1/health 返回 ready
   → 网页允许开始会话
@@ -53,6 +55,7 @@ Internet → Cloudflare DNS/WAF → Cloudflare Tunnel（仅出站）
 
 ```bash
 redis-server --daemonize yes
+make speech-up               # Qwen3-ASR :10096 + Qwen3-TTS :10097（日志在 data/logs/）
 make seed && make dev          # api :8000
 cd apps/web && npm run dev     # web :5173（代理 /api 与 /ws 到 8000）
 ```
