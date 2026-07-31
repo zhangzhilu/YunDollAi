@@ -52,7 +52,11 @@ export function DualPlayer({ stateMedia, state, responseUrl, onResponseEnded, on
         debugError("media", "播放器A play() 被拒", err instanceof Error ? err.message : String(err));
       });
     } else if (!url) {
-      debugError("media", `状态 ${key} 无可用媒体 URL`, { stateMedia });
+      // stateMedia 为空 = 素材接口尚未返回，属正常加载过程，不报错；
+      // 已加载但缺当前状态的 key 才是真问题。
+      if (Object.keys(stateMedia).length > 0) {
+        debugError("media", `状态 ${key} 无可用媒体 URL`, { stateMedia });
+      }
     }
     // 用户发声（LISTENING 且正在播放 B）→ 立即停止 B（§10.3）
     if (state === "LISTENING" && showingBRef.current) {
