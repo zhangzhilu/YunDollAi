@@ -56,6 +56,14 @@ FLASHHEAD_REPO = Path(
 os.chdir(str(FLASHHEAD_REPO))
 sys.path.insert(0, str(FLASHHEAD_REPO))
 
+# 关闭 flash_head_pipeline 中的 torch.compile（Muse 默认打开，对变长 audio embedding 的
+# symbolic shape 反复触发 dynamo 重编译；短音频甚至编译失败。Lite 默认 60+ FPS 已经够用，
+# 无需 inductor 优化——关掉以保证任意音频长度稳定）。
+import flash_head.src.pipeline.flash_head_pipeline as _fhp  # noqa: E402
+
+_fhp.COMPILE_MODEL = False
+_fhp.COMPILE_VAE = False
+
 
 def log(msg: str, **kv) -> None:
     extra = " ".join(f"{k}={v}" for k, v in kv.items())
@@ -136,7 +144,13 @@ def _warmup(pipeline, audio_path: Path, image_path: Path, out_path: Path) -> Non
 
 
 def _run_generate(job: dict) -> dict:
-    """单 job 同步跑 FlashHead 出片。block level 取消点（MVP 仅块间 / 入口校验 generation_id）。"""
+    """单 job 同步跑 FlashHead 出片。block level 取消点（MVP 仅块间 / 入口校验 generation_id）。
+
+    实现对齐 generate_video.py 的 once 分块逻辑：1 帧 LUT 算 audio embedding → 按
+    slice_len 切成 frame_num 的滑动窗 → 每窗一次 run_pipeline → 拼接去重（首帧全留，
+    之后只留 motion_frames_num 之后的新帧）。直接 whole-audio 一次走 pipeline 会卡在
+    n_frame=8 latent 对齐上（任何不是 latent * 8 倍数的 embedding 都报错）。
+    """
     import numpy as np
     import torch
     from flash_head.inference import (
@@ -159,22 +173,81 @@ def _run_generate(job: dict) -> dict:
     t0 = time.time()
     audio, sr = sf_read_mono_16k(audio_path)
     ip = get_infer_params()
-    emb = get_audio_embedding(_pipeline, audio)
-    frames = run_pipeline(_pipeline, emb)
+    frame_num = ip["frame_num"]                # 33
+    motion_frames_num = ip["motion_frames_num"]  # 8
+    slice_len = frame_num - motion_frames_num    # 25
+    sample_rate = ip["sample_rate"]              # 16000
+    tgt_fps = ip["tgt_fps"]                      # 25
+
+    # 启动时已 get_base_data 缓存 cond_image 编码；此处若同图则零成本
+    from flash_head.inference import get_base_data
+
+    get_base_data(_pipeline, cond_image_path_or_dir=image_path, base_seed=42, use_face_crop=False)
+
+    # 一次算完整 audio embedding 后切块（与 CLI once 模式一致）
+    human_speech_array_frame_num = frame_num * sample_rate // tgt_fps  # 21120
+    human_speech_array_slice_len = slice_len * sample_rate // tgt_fps  # 16000
+    if len(audio) < human_speech_array_frame_num:
+        audio = np.concatenate(
+            [audio, np.zeros(human_speech_array_frame_num - len(audio), dtype=audio.dtype)]
+        )
+    remainder = (len(audio) - human_speech_array_frame_num) % human_speech_array_slice_len
+    if remainder > 0:
+        pad_length = human_speech_array_slice_len - remainder
+        audio = np.concatenate([audio, np.zeros(pad_length, dtype=audio.dtype)])
+
+    audio_embedding_all = get_audio_embedding(_pipeline, audio)
+    n_chunks = (audio_embedding_all.shape[1] - frame_num) // slice_len
+    if n_chunks <= 0:
+        return {
+            "status": "failed",
+            "video_path": None,
+            "metrics": {"error": f"audio too short: embedding len={audio_embedding_all.shape[1]} < frame_num={frame_num}"},
+        }
+
+    generated_list = []
+    for chunk_idx in range(n_chunks):
+        if gen_id in _cancel_set:
+            _cancel_set.discard(gen_id)
+            return {"status": "cancelled", "video_path": None, "metrics": {}}
+        chunk = audio_embedding_all[
+            :, chunk_idx * slice_len : chunk_idx * slice_len + frame_num
+        ].contiguous()
+        torch.cuda.synchronize()
+        cs = time.time()
+        video = run_pipeline(_pipeline, chunk)
+        torch.cuda.synchronize()
+        if chunk_idx != 0:
+            video = video[motion_frames_num:]
+        generated_list.append(video.cpu())
+        log("chunk-done", idx=chunk_idx, total=n_chunks, cost=f"{time.time() - cs:.2f}s")
+
+    # 拼接所有 chunk
+    full_video = (
+        torch.cat([generated_list[0]] + generated_list[1:], dim=0)
+        if len(generated_list) > 1
+        else generated_list[0]
+    )
+    # 按 audio 时长定长（避免吞尾 / 外推）
+    audio_seconds = len(audio) / sample_rate
+    expected_frames = int(round(audio_seconds * tgt_fps))
+    if full_video.shape[0] > expected_frames:
+        full_video = full_video[:expected_frames]
     torch.cuda.synchronize()
-    imageio.mimsave(str(out_path), frames.cpu().numpy().astype(np.uint8), fps=ip["tgt_fps"])
+    imageio.mimsave(str(out_path), full_video.numpy().astype(np.uint8), fps=tgt_fps)
 
     cost = time.time() - t0
-    fps = frames.shape[0] / cost if cost > 0 else 0.0
+    fps = full_video.shape[0] / cost if cost > 0 else 0.0
     return {
         "status": "success",
         "video_path": str(out_path),
         "metrics": {
             "cost_s": round(cost, 2),
-            "frames": int(frames.shape[0]),
+            "frames": int(full_video.shape[0]),
             "fps": round(fps, 2),
-            "tgt_fps": ip["tgt_fps"],
-            "size": [int(frames.shape[2]), int(frames.shape[1])],  # [W, H]
+            "tgt_fps": tgt_fps,
+            "size": [int(full_video.shape[2]), int(full_video.shape[1])],
+            "chunks": n_chunks,
         },
     }
 
@@ -191,6 +264,26 @@ def sf_read_mono_16k(path: str):
     if data.ndim > 1:
         data = data.mean(axis=1)
     return data, sr
+
+
+# ---- Pydantic 模型：必须在模块顶层（pydantic v2 不接受嵌套函数定义） ----
+from pydantic import BaseModel as _BaseModel  # noqa: E402
+
+
+class GenerateReq(_BaseModel):
+    job_id: str
+    session_id: str | None = None
+    turn_id: str | None = None
+    generation_id: str | None = None
+    image: str
+    audio: str
+    prompt: str | None = None
+    out_path: str
+    timeout_s: float = 180.0
+
+
+class CancelReq(_BaseModel):
+    job_id: str
 
 
 def _server_loop():
@@ -229,25 +322,10 @@ def main():
     args = parser.parse_args()
 
     # -- HTTP server
-    from fastapi import FastAPI
-    from pydantic import BaseModel
+    from fastapi import FastAPI, Body
     import uvicorn
 
     app = FastAPI(title="soulx-flashhead-worker")
-
-    class GenerateReq(BaseModel):
-        job_id: str
-        session_id: str | None = None
-        turn_id: str | None = None
-        generation_id: str | None = None
-        image: str
-        audio: str
-        prompt: str | None = None
-        out_path: str
-        timeout_s: float = 180.0
-
-    class CancelReq(BaseModel):
-        job_id: str
 
     @app.get("/health")
     def health():
@@ -259,7 +337,7 @@ def main():
         }
 
     @app.post("/generate")
-    def generate(req: GenerateReq):
+    def generate(req: GenerateReq = Body(...)):
         if _state["status"] in ("loading", "warming"):
             raise HTTPException(status_code=503, detail=f"worker not ready: {_state['status']}")
         done = threading.Event()
@@ -277,9 +355,10 @@ def main():
         return job["_result"]
 
     @app.post("/cancel")
-    def cancel(req: CancelReq):
+    def cancel(req: CancelReq = Body(...)):
+        # MVP：仅 generation_id 取消路径真正实现（job_id 待编排层映射）
         if req.job_id:
-            pass  # MVP：仅 generation_id 取消路径实现（job_id 待编排层映射）
+            pass
         return {"cancelled": True}
 
     @app.post("/warmup")
