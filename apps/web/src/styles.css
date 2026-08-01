@@ -169,54 +169,56 @@ h2 {
   color: var(--accent);
 }
 
-/* 左侧窄栏 */
-.side-rail {
+/* 右上角纯文字动作（界面设计.png 2026-07-31） */
+.top-actions {
   position: absolute;
-  top: 0;
-  left: 0;
-  bottom: 0;
-  width: clamp(190px, 24vw, 320px);
+  top: calc(18px + env(safe-area-inset-top));
+  right: calc(22px + env(safe-area-inset-right));
   display: flex;
-  flex-direction: column;
-  padding: calc(18px + env(safe-area-inset-top)) 18px 176px; /* 底部给左下角圆球留位 */
-  background: linear-gradient(90deg, rgba(0, 0, 0, 0.62), rgba(0, 0, 0, 0.28) 65%, transparent);
+  gap: 22px;
   z-index: 5;
 }
 
-.rail-config {
-  align-self: flex-start;
-  margin-bottom: 18px;
+/* 右区：当前轮对话文本 + 声波纹，整体垂直居中（界面设计.png） */
+.dialog-zone {
+  position: absolute;
+  top: 50%;
+  right: calc(4vw + env(safe-area-inset-right));
+  transform: translateY(-50%);
+  width: clamp(320px, 40vw, 620px);
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  z-index: 5;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.9);
 }
 
-.rail-history {
-  flex: 1;
-  overflow-y: auto;
-  scrollbar-width: none; /* 隐藏滚动条保持沉浸 */
-  mask-image: linear-gradient(transparent, #000 8%); /* 顶部渐隐 */
-}
-
-.rail-history::-webkit-scrollbar {
-  display: none;
-}
-
-.rail-history p {
-  margin: 0 0 14px;
-  font-size: 14px;
-  line-height: 1.65;
-  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85);
+.dialog-user {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 300;
+  line-height: 1.6;
+  letter-spacing: 0.05em;
+  color: rgba(255, 255, 255, 0.55);
   word-break: break-word;
 }
 
-.line-assistant {
+.dialog-assistant {
+  margin: 0;
+  font-size: clamp(24px, 2.7vw, 36px);
+  font-weight: 300;
+  line-height: 1.5;
+  letter-spacing: 0.06em;
   color: #fff;
-}
-
-.line-user {
-  color: rgba(255, 255, 255, 0.55);
+  word-break: break-word;
 }
 
 .line-partial {
   opacity: 0.7;
+}
+
+.voice-wave {
+  display: block;
 }
 
 /* 浮动提示（纯文字，无框） */
@@ -232,15 +234,15 @@ h2 {
   white-space: nowrap;
 }
 
-/* 底部 Siri 风格圆环 */
+/* 右下角 Siri 圆环（用户指定 2026-07-31） */
 .orb-dock {
   position: absolute;
   bottom: calc(26px + env(safe-area-inset-bottom));
-  left: calc(28px + env(safe-area-inset-left)); /* 左下角锚定（视觉定稿 2026-07-31） */
+  right: calc(28px + env(safe-area-inset-right));
   display: flex;
   flex-direction: column;
-  /* 子项一律左对齐：dock 宽度随状态文字变化，若居中会让圆球左右漂 */
-  align-items: flex-start;
+  /* 子项一律右对齐：dock 宽度随状态文字变化，若居中会让圆球左右漂 */
+  align-items: flex-end;
   gap: 12px;
   z-index: 6;
 }
@@ -332,15 +334,28 @@ h2 {
   color: rgba(255, 170, 185, 0.95);
 }
 
-/* 手机窄屏：侧栏收窄压字，圆环略小 */
+/* 手机窄屏：视频居中裁剪、文本区落底部、圆环略小 */
 @media (max-width: 640px) {
-  .side-rail {
-    width: 44vw;
-    padding: calc(14px + env(safe-area-inset-top)) 12px 80px;
+  .chat-page.immersive .player {
+    left: 50%;
+    transform: translateX(-50%);
+    mask-image: linear-gradient(to right, transparent 0, #000 8%, #000 92%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, transparent 0, #000 8%, #000 92%, transparent 100%);
   }
 
-  .rail-history p {
-    font-size: 13px;
+  .dialog-zone {
+    top: auto;
+    right: auto;
+    left: 6vw;
+    right: 6vw;
+    bottom: calc(120px + env(safe-area-inset-bottom));
+    transform: none;
+    width: auto;
+    gap: 14px;
+  }
+
+  .dialog-assistant {
+    font-size: 22px;
   }
 
   .siri-orb {
@@ -513,23 +528,13 @@ h2 {
 }
 
 /* 调试入口（配置旁）与右侧调试面板：仅开发构建渲染 */
-.rail-actions {
-  display: flex;
-  align-items: baseline;
-  gap: 18px;
-  margin-bottom: 18px;
-}
-
-/* CONFIG 与 DEBUG 同一字级/字距，纯文字对齐排列 */
-.rail-actions .rail-config {
-  margin-bottom: 0;
+/* CONFIG 与 DEBUG 同一字级/字距，纯文字对齐排列（右上角 .top-actions） */
+.top-actions .text-action {
   font-size: 12px;
   letter-spacing: 0.08em;
 }
 
 .rail-debug {
-  font-size: 12px;
-  letter-spacing: 0.08em;
   color: rgba(255, 255, 255, 0.5);
 }
 

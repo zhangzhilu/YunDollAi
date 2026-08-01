@@ -156,14 +156,13 @@ export function DualPlayer({ stateMedia, state, responseUrl, onResponseEnded, on
       />
       <style>{`
         .dual-player { position: relative; width: 100%; height: 100%; background: #000; overflow: hidden; }
-        /* 尺寸定稿（2026-07-31）：height:100% 贴住页面上下，宽度按素材比例自适应、
-           水平居中（inset:0 + margin:auto，窄屏超出部分左右对称裁掉）；
+        /* 布局定稿（2026-07-31 界面设计.png）：视频贴左、height:100% 满高，宽度按比例；
+           右缘 18% 渐隐入黑过渡到文本区，左/上/下贴边不羽化；
            A/B 同为 416×720 竖版同位：B 上屏即无缝覆盖 A，无跳变无闪切。
-           羽化定稿（2026-07-31）：仅左右 10px 窄边软化（单层线性渐变），
-           上下贴边不羽化，画面 99% 区域零遮挡——不要椭圆蒙版那种吃大半个画面的黑圈 */
-        .player { position: absolute; inset: 0; margin: auto; width: auto; height: 100%; transition: opacity ${CROSSFADE_MS}ms ease;
-          -webkit-mask-image: linear-gradient(to right, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
-          mask-image: linear-gradient(to right, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%); }
+           窄屏（视频比视口宽）改水平居中对称裁剪（见 ChatPage media query 的 .player 覆盖） */
+        .player { position: absolute; top: 0; bottom: 0; left: 0; width: auto; height: 100%; transition: opacity ${CROSSFADE_MS}ms ease;
+          -webkit-mask-image: linear-gradient(to right, #000 0, #000 82%, transparent 100%);
+          mask-image: linear-gradient(to right, #000 0, #000 82%, transparent 100%); }
         .player-b { opacity: 0; }
       `}</style>
     </div>

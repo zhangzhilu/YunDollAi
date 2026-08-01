@@ -1,7 +1,9 @@
-// 对话页（沉浸式版，按 界面.png 设计）：
-// 整个背景 = 人物视频；左侧窄栏纯文字（配置入口 + 对话历史）；
-// 底部中央 Siri 风格圆形对话钮；全部无按钮框/文本框，仅文字与光圈。
-// 业务逻辑不变：麦克风 PCM 上行 + WSS 事件 + 状态机 + 双播放器（§2.7、§10.3）。
+// 对话页（界面设计.png 2026-07-31 版）：
+// 人物视频贴左满高、右侧渐隐入黑；右区垂直居中 = 当前轮对话文本（用户暗色 +
+// 助手大号细体流式）+ 声波纹指示（聆听时真实电平驱动）；Siri 圆环对话按钮
+// 固定右下角（用户指定）；CONFIG / DEBUG 在右上角。
+// 业务逻辑不变：麦克风 PCM 上行 + WSS 事件 + 状态机 +
+// 双播放器 + 回答分段队列 + 时延瀑布钩子（§2.7、§10.3、§15.2）。
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -11,6 +13,8 @@ import type { AppearanceDetail, ServerEvent, SessionOut, SessionState } from "..
 import { MicCapture } from "../audio/capture";
 import { DebugPanel } from "../components/DebugPanel";
 import { DualPlayer } from "../components/DualPlayer";
+import { VoiceWave } from "../components/VoiceWave";
+import type { WaveMode } from "../components/VoiceWave";
 import { noteCanplay, noteTimings, noteVideoReady } from "../debug/latency";
 import { debugError, debugInfo, setDebugStatus } from "../debug/store";
 import { FrontendStateMachine } from "../state/machine";
@@ -29,14 +33,17 @@ const STATE_TEXT: Record<SessionState, string> = {
   ERROR: "出了点问题，再试一次",
 };
 
-interface DialogTurn {
-  role: "user" | "assistant";
-  text: string;
-}
-
 interface QueuedResponse {
   url: string;
   generationId: string;
+}
+
+function pcmRms(chunk: ArrayBuffer): number {
+  const pcm = new Int16Array(chunk);
+  if (pcm.length === 0) return 0;
+  let sum = 0;
+  for (let i = 0; i < pcm.length; i += 4) sum += pcm[i] * pcm[i]; // 抽稀 4 倍足够电平估计
+  return Math.sqrt(sum / Math.ceil(pcm.length / 4)) / 32768;
 }
 
 export function ChatPage() {
@@ -49,8 +56,10 @@ export function ChatPage() {
   const [responseQueue, setResponseQueue] = useState<QueuedResponse[]>([]);
   const queueRef = useRef<QueuedResponse[]>([]);
   const responseUrl = responseQueue[0]?.url ?? null;
-  const [history, setHistory] = useState<DialogTurn[]>([]);
+  // 当前轮对话（界面设计稿：只显示当前交换，无历史栏）
+  const [userText, setUserText] = useState("");
   const [userPartial, setUserPartial] = useState("");
+  const [assistantText, setAssistantText] = useState("");
   const [micActive, setMicActive] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [debugOpen, setDebugOpen] = useState(false);
@@ -59,13 +68,7 @@ export function ChatPage() {
   const socketRef = useRef<SessionSocket | null>(null);
   const micRef = useRef(new MicCapture());
   const sessionRef = useRef<SessionOut | null>(null);
-  const assistantOpenRef = useRef(false); // 当前是否有一条未说完的 assistant 轮次
-  const historyEndRef = useRef<HTMLDivElement>(null);
-
-  // 历史自动滚到底部
-  useEffect(() => {
-    historyEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [history, userPartial]);
+  const micLevelRef = useRef(0); // 麦克风 RMS → VoiceWave（ref 直传，60fps 不触发渲染）
 
   // 通知同步到调试面板状态区
   useEffect(() => {
@@ -140,27 +143,17 @@ export function ChatPage() {
     switch (event.type) {
       case "state.changed":
         machine.applyServerState(event.state);
-        if (event.state === "IDLE") assistantOpenRef.current = false;
         break;
       case "transcript.user.partial":
         setUserPartial(event.text);
         break;
       case "transcript.user.final":
         setUserPartial("");
-        assistantOpenRef.current = false; // 新一轮：下一条 assistant 另起一段
-        setHistory((h) => [...h, { role: "user", text: event.text }]);
+        setUserText(event.text); // 新一轮：助手文本清零重开
+        setAssistantText("");
         break;
       case "transcript.assistant":
-        setHistory((h) => {
-          if (assistantOpenRef.current && h.length > 0 && h[h.length - 1].role === "assistant") {
-            // 同一轮的分段追加（流式）
-            const next = [...h];
-            next[next.length - 1] = { role: "assistant", text: next[next.length - 1].text + event.text };
-            return next;
-          }
-          assistantOpenRef.current = true;
-          return [...h, { role: "assistant", text: event.text }];
-        });
+        setAssistantText((t) => t + event.text); // 同轮分段流式追加
         break;
       case "response.video.ready": {
         noteVideoReady(event.generation_id, event.url); // 时延瀑布前端钟起点
@@ -194,11 +187,15 @@ export function ChatPage() {
     if (micRef.current.active) {
       await micRef.current.stop();
       setMicActive(false);
+      micLevelRef.current = 0;
       setDebugStatus("麦克风", "关");
       return;
     }
     try {
-      await micRef.current.start((chunk) => socketRef.current?.sendPcm(chunk));
+      await micRef.current.start((chunk) => {
+        socketRef.current?.sendPcm(chunk);
+        micLevelRef.current = pcmRms(chunk); // 电平喂给声波纹
+      });
       setMicActive(true);
       setDebugStatus("麦克风", "开");
     } catch (err) {
@@ -215,6 +212,7 @@ export function ChatPage() {
   }, []);
 
   const speakingLike = state === "SPEAKING" || state === "PREPARING" || state === "READY";
+  const waveMode: WaveMode = state === "LISTENING" && micActive ? "listening" : speakingLike ? "speaking" : "idle";
   const orbClass = [
     "siri-orb",
     micActive && state === "LISTENING" ? "orb-listening" : "",
@@ -248,37 +246,35 @@ export function ChatPage() {
         }}
       />
 
-      {/* 左侧窄栏：配置入口 + 对话历史（纯文字，无框） */}
-      <aside className="side-rail">
-        <div className="rail-actions">
-          <button className="text-action rail-config" onClick={() => navigate("/settings")}>
-            CONFIG
+      {/* 右上角：配置 / 调试（纯文字） */}
+      <div className="top-actions">
+        <button className="text-action" onClick={() => navigate("/settings")}>
+          CONFIG
+        </button>
+        {import.meta.env.DEV && (
+          <button
+            className={`text-action rail-debug ${debugOpen ? "active" : ""}`}
+            onClick={() => setDebugOpen((v) => !v)}
+          >
+            DEBUG
           </button>
-          {import.meta.env.DEV && (
-            <button
-              className={`text-action rail-debug ${debugOpen ? "active" : ""}`}
-              onClick={() => setDebugOpen((v) => !v)}
-            >
-              DEBUG
-            </button>
-          )}
-        </div>
-        <div className="rail-history">
-          {history.map((turn, i) => (
-            <p key={i} className={turn.role === "assistant" ? "line-assistant" : "line-user"}>
-              {turn.text}
-            </p>
-          ))}
-          {userPartial && <p className="line-user line-partial">{userPartial}</p>}
-          <div ref={historyEndRef} />
-        </div>
-      </aside>
+        )}
+      </div>
+
+      {/* 右区：当前轮对话文本 + 声波纹指示（垂直居中整体） */}
+      <section className="dialog-zone">
+        {(userPartial || userText) && (
+          <p className={`dialog-user${userPartial ? " line-partial" : ""}`}>{userPartial || userText}</p>
+        )}
+        {assistantText && <p className="dialog-assistant">{assistantText}</p>}
+        <VoiceWave levelRef={micLevelRef} mode={waveMode} />
+      </section>
 
       {notice && <div className="floating-notice">{notice}</div>}
 
       {import.meta.env.DEV && debugOpen && <DebugPanel onClose={() => setDebugOpen(false)} />}
 
-      {/* 底部中央：Siri 风格圆环 + 纯文字状态/打断 */}
+      {/* 右下角：Siri 圆环对话按钮 + 纯文字状态/打断 */}
       <div className="orb-dock">
         {speakingLike && (
           <button className="text-action interrupt-text" onClick={interrupt}>
