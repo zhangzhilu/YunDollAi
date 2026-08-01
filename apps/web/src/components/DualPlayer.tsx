@@ -161,8 +161,8 @@ export function DualPlayer({ stateMedia, state, responseUrl, onResponseEnded, on
            A/B 同为 416×720 竖版同位：B 上屏即无缝覆盖 A，无跳变无闪切。
            窄屏（视频比视口宽）改水平居中对称裁剪（见 ChatPage media query 的 .player 覆盖） */
         .player { position: absolute; top: 0; bottom: 0; left: 0; width: auto; height: 100%; transition: opacity ${CROSSFADE_MS}ms ease;
-          -webkit-mask-image: linear-gradient(to right, #000 0, #000 82%, transparent 100%);
-          mask-image: linear-gradient(to right, #000 0, #000 82%, transparent 100%); }
+          -webkit-mask-image: linear-gradient(to right, #000 0, #000 55%, transparent 95%);
+          mask-image: linear-gradient(to right, #000 0, #000 55%, transparent 95%); }
         .player-b { opacity: 0; }
       `}</style>
     </div>

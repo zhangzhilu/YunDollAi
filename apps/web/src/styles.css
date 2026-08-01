@@ -346,12 +346,15 @@ h2 {
   .dialog-zone {
     top: auto;
     right: auto;
-    left: 6vw;
-    right: 6vw;
-    bottom: calc(120px + env(safe-area-inset-bottom));
+    left: 0;
+    right: 0;
+    bottom: 0;
     transform: none;
     width: auto;
     gap: 14px;
+    padding: 60px 6vw calc(120px + env(safe-area-inset-bottom));
+    /* 亮图上垫底渐层保文字可读（设计稿右侧黑区在窄屏不存在） */
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.6) 55%);
   }
 
   .dialog-assistant {
