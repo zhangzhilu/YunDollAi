@@ -234,11 +234,11 @@ h2 {
   white-space: nowrap;
 }
 
-/* 右下角 Siri 圆环（用户指定 2026-07-31） */
+/* 右下角 Siri 圆环（用户指定 2026-07-31；2026-08-01 自右缘左移一点） */
 .orb-dock {
   position: absolute;
   bottom: calc(26px + env(safe-area-inset-bottom));
-  right: calc(28px + env(safe-area-inset-right));
+  right: calc(72px + env(safe-area-inset-right));
   display: flex;
   flex-direction: column;
   /* 子项一律右对齐：dock 宽度随状态文字变化，若居中会让圆球左右漂 */
