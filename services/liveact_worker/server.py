@@ -55,6 +55,19 @@ RANK = int(os.getenv("RANK", 0))
 WORLD_SIZE = int(os.getenv("WORLD_SIZE", 1))
 LOCAL_RANK = int(os.getenv("LOCAL_RANK", 0))
 
+# 本仓库根（server.py 位于 services/liveact_worker/ 下）。服务进程不得依赖启动
+# cwd：2026-08-01 实测 cwd=/root 启动时 job 里的相对路径 data/system_assets/...
+# Image.open 直接 FileNotFoundError，双 rank 接连崩溃（见 _run_one 注释）。
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _resolve_job_paths(job: dict) -> None:
+    """image/audio/out_dir 相对路径 → 以仓库根为基准解析（就地修改）。"""
+    for key in ("image", "audio", "out_dir"):
+        p = Path(job[key])
+        if not p.is_absolute():
+            job[key] = str(REPO_ROOT / p)
+
 
 def log(msg: str, **kv) -> None:
     extra = " ".join(f"{k}={v}" for k, v in kv.items())
@@ -122,9 +135,18 @@ def setup_model(args) -> dict:
     from torchvision import transforms
 
     device = LOCAL_RANK
+    control_pg = None
     if WORLD_SIZE > 1:
         torch.cuda.set_device(LOCAL_RANK)
         dist.init_process_group(backend="nccl", init_method="env://", rank=RANK, world_size=WORLD_SIZE)
+        # 控制面（任务/检查点广播）走独立的 gloo(CPU) 进程组：NCCL 看门狗默认
+        # 10 分钟超时，rank1 在 NCCL 广播里空等任务会被判"集合通信超时"整组
+        # 拖死（2026-07-31 实测：取消后空闲 10 分钟服务自毁）。gloo 无 GPU
+        # 看门狗；超时设 7 天 = 会话间任意空闲不死。模型前向集合通信仍走
+        # NCCL 默认组，真挂死照旧响亮崩溃。
+        from datetime import timedelta
+
+        control_pg = dist.new_group(backend="gloo", timeout=timedelta(days=7))
         from xfuser.core.distributed import (
             init_distributed_environment,
             initialize_model_parallel,
@@ -306,6 +328,7 @@ def setup_model(args) -> dict:
         "wav2vec_fe": wav2vec_feature_extractor,
         "transform": transform,
         "rife": rife,
+        "control_pg": control_pg,  # 控制面 gloo 组（None = 单卡）
         "image_cache": {},  # image_path -> (clip_context, y, ref_target_masks)
     }
 
@@ -549,7 +572,9 @@ class Server:
         import torch.distributed as dist
 
         if WORLD_SIZE > 1:
-            dist.broadcast_object_list(obj, src=0)
+            # 控制面走 gloo（CPU）：NCCL 看门狗 10min 超时会把"空等任务"误判为
+            # 集合通信超时拖死全组；模型前向集合通信仍在 NCCL 默认组。
+            dist.broadcast_object_list(obj, src=0, group=self.ctx["control_pg"])
         return obj[0]
 
     def _make_checkpoint(self, job_id: str, deadline: float):
@@ -565,11 +590,16 @@ class Server:
                     reason = "timeout"
             if WORLD_SIZE > 1:
                 reason = self._bcast([reason])
+                if isinstance(reason, dict):
+                    # rank0 的失败通知（{"cmd": "failed"}）插进了检查点广播：
+                    # 本 rank 正阻塞在块边界，视为失败抛 JobCancelled 收尾
+                    reason = "failed"
             return reason
 
         return checkpoint
 
     def _run_one(self, job: dict) -> dict:
+        _resolve_job_paths(job)  # 相对路径以仓库根解析：服务不依赖启动 cwd
         job_id = job["job_id"]
         deadline = time.perf_counter() + float(job.get("timeout_s", 180))
         checkpoint = self._make_checkpoint(job_id, deadline)
@@ -582,8 +612,11 @@ class Server:
             log("job exception", job_id=job_id, err=repr(exc))
             traceback.print_exc()
             if RANK == 0 and WORLD_SIZE > 1:
-                # 释放正阻塞在块边界检查点的其余 rank，防协议错位挂死
-                self._bcast(["failed"])
+                # 释放正阻塞在块边界检查点的其余 rank，防协议错位挂死。
+                # 必须是结构化 cmd：其余 rank 也可能已回到顶层循环等下一任务
+                # （2026-08-01 双 rank 同点失败时裸字符串 "failed" 让 rank1
+                # msg.get 崩溃 → gloo 断连 → 全组死亡）。
+                self._bcast([{"cmd": "failed"}])
             return {"status": "failed", "video_path": None, "metrics": {"error": repr(exc)[-400:]}}
 
     def loop_rank0(self) -> None:
@@ -617,10 +650,13 @@ class Server:
     def loop_rankN(self) -> None:
         while True:
             msg = self._bcast([None])
-            if msg is None:
-                continue
+            if not isinstance(msg, dict):
+                continue  # 防御：控制面只传 dict（None = 占位接收）
             if msg.get("cmd") == "shutdown":
                 return
+            if msg.get("cmd") == "failed":
+                # rank0 任务失败的通知：本 rank 未阻塞在检查点（已在等下一任务），忽略
+                continue
             if msg.get("cmd") == "generate":
                 self._run_one(msg["job"])
 
