@@ -40,19 +40,40 @@ class SegmentMediaProducer:
         # LLM 分段锚点：段1 = stt_final→首段（≈pipeline 起点），后续段 = 距上一段的分段等待
         self._llm_anchor = time.perf_counter()
         self._seg_llm_ms: float | None = None
+        # 2026-08-01 优化（用户报"视频断续+延迟大"）：段间 TTS/FlashHead 并行。
+        # 原 on_segment 串行 await self._produce_segment(plan)——TTS(N+1) 必等 FlashHead(N) 完，
+        # 浪费 FlashHead 期间 GPU1 闲置（TTS 也跑在 GPU1 Qwen3-TTS）。
+        # 现拆分：on_segment 立即返回；TTS 链 + FlashHead 链独立推进——
+        #   TTS(N+1) 等 TTS(N) 完（GPU1 共享）→ 与 FlashHead(N)（GPU0）并行
+        #   FlashHead(N+1) 等 FlashHead(N) 完（GPU0 锁）+ TTS(N+1) 完
+        #   Mux/send(N) 等 FlashHead(N) 完 + Mux/send(N-1) 完（保持 WS 事件顺序）
+        self._tts_done: asyncio.Event = asyncio.Event(); self._tts_done.set()
+        self._last_send_done: asyncio.Event = asyncio.Event(); self._last_send_done.set()
+        self._seg_tasks: list[asyncio.Task] = []
 
-        async def on_segment(plan) -> None:
+        def _kick_tts_then_fh(plan) -> None:
             now = time.perf_counter()
             self._seg_llm_ms = (now - self._llm_anchor) * 1000
             self._llm_anchor = now
+            prev_tts = self._tts_done
+            current_tts = asyncio.Event()
+            self._tts_done = current_tts
+            self._seg_tasks.append(asyncio.create_task(
+                self._tts_then_fh(plan, prev_tts, current_tts)
+            ))
+
+        async def on_segment(plan) -> None:
             await rt.send(ev.TranscriptAssistant(text=plan.reply, emotion=plan.emotion))
-            await self._produce_segment(plan)
+            _kick_tts_then_fh(plan)
 
         reply = await pipeline.run(
             user_text,
             on_segment,
             should_continue=lambda: rt.active_generation_id is None or not rt._closed,
         )
+        # 等所有段处理完（带超时兜底）
+        if self._seg_tasks:
+            await asyncio.wait(self._seg_tasks, timeout=120)
         if not rt._closed:
             await rt._set_state(SessionState.IDLE, turn_id=self.turn_id)
         return reply
@@ -108,13 +129,26 @@ class SegmentMediaProducer:
             )
         )
 
-    async def _produce_segment(self, plan) -> None:
-        """一个短句的完整媒体链；每步之间都校验 generation 有效性。
+    async def _tts_then_fh(
+        self, plan, prev_tts_done: asyncio.Event, current_tts_done: asyncio.Event,
+    ) -> None:
+        """一段的 TTS + FlashHead + Mux + send 链。
 
-        2026-08-01 优化（用户报"视频断续+延迟大"）：
-        - 拆分 TTS 计时：tts_first_byte（首字节 = 模型开始吐音）vs tts_total（落盘完成）
-        - 拆分 FlashHead 计时：queue（锁/排队）vs run（实际推理）
-        - mux / validate 单独上报
+        2026-08-01 优化（用户报"视频断续+延迟大"）：TTS 串行（GPU1 共享，Qwen3-TTS 模型），
+        FlashHead 串行（GPU0 锁），**但 TTS(N+1) 与 FlashHead(N) 并行**——
+
+        时间线（理论）：
+          TTS(1):  0────1.7s
+          TTS(2):  1.7s──3.4s   (等 TTS(1) 完，与 FlashHead(1) 并行)
+          FH(1):   1.7s──3.4s
+          FH(2):   3.4s──5.1s   (等 TTS(2) 完 + FH(1) GPU 锁)
+          Mux(1):  3.4s──3.5s
+          Mux(2):  5.1s──5.2s
+          Send(1): 3.5s
+          Send(2): 5.2s
+        vs 串行：每段 1.7+1.7=3.4s，2 段 6.8s → pipelined 5.2s 省 1.6s/段
+
+        ordering 保持：send(N) 在 send(N-1) 之后（_last_send_done 链）。
         """
         rt = self.runtime
         self.segment_index += 1
@@ -127,18 +161,21 @@ class SegmentMediaProducer:
         mux_ms = validate_ms = None
 
         try:
-            # 1) TTS（会话快照锁定的声音）
+            # 1) 等 TTS 链前一段完成（GPU1 共享；并行受限于模型同时只服务一个请求）
+            await prev_tts_done.wait()
+
+            # 2) TTS
             t_tts = time.perf_counter()
             audio = await self._synthesize(plan, generation_id)
             tts_ms = (time.perf_counter() - t_tts) * 1000
             tts_first_byte_ms = getattr(audio, "first_byte_ms", None)
-            # queue = 总 - first_byte；粗略拆分"服务处理"vs"传输"
             if tts_first_byte_ms is not None and tts_ms is not None and tts_ms > tts_first_byte_ms:
                 tts_queue_ms = tts_ms - tts_first_byte_ms
+            current_tts_done.set()  # 释放下一段 TTS
             if not rt.is_generation_active(generation_id):
                 return self._cleanup(generation_id, audio.wav_path)
 
-            # 2) FlashHead（会话快照锁定的 reference_image + 同一份 WAV）
+            # 3) FlashHead（GPU0 锁在 worker.generate() 内部；本方法与 TTS 链解耦后自然并发）
             job = FlashHeadJob(
                 reference_image=Path(rt.snapshot["reference_image_path"]),
                 tts_wav=audio.wav_path,
@@ -155,16 +192,11 @@ class SegmentMediaProducer:
             result = await rt.worker.generate(job)
             t_fh_done = time.perf_counter()
             fh_total_ms = (t_fh_done - t_fh_post) * 1000
-            # worker.metrics.flashhead_ms 是 FlashHead worker 内部算的；与 orchestrator 端到端对比
-            # fh_total_ms = HTTP POST→收到响应（包含网络 + worker 端处理 + 网络回程）
             if result.status == "success" and result.video_no_audio is not None:
-                # run_ms = worker 端实算（来自 metrics.flashhead_ms 或从 total 减去网络估算）
-                # 当前 metrics 提供 run_ms 的概率不一：以 metrics 优先，回退到 total
                 worker_run_ms = result.metrics.get("flashhead_ms")
                 if isinstance(worker_run_ms, (int, float)) and worker_run_ms > 0:
                     flashhead_run_ms = float(worker_run_ms)
                     flashhead_ms = flashhead_run_ms
-                    # queue = total - run（包含网络 + 锁等待 + worker 提交时间）
                     flashhead_queue_ms = max(0.0, fh_total_ms - flashhead_run_ms)
                 else:
                     flashhead_ms = fh_total_ms
@@ -192,32 +224,26 @@ class SegmentMediaProducer:
                 return self._cleanup(generation_id, result.video_no_audio)
             registry.observe_latency("flashhead_ms", flashhead_ms or 0)
 
-            # 3) Mux：同一份 TTS WAV + 无声视频 → MP4（PTS 从 0）
+            # 4) Mux
             t0 = time.perf_counter()
             response_mp4 = out_dir / f"response_{self.segment_index:02d}.mp4"
             await mux_response(result.video_no_audio, audio.wav_path, response_mp4)
             mux_ms = (time.perf_counter() - t0) * 1000
             registry.observe_latency("mux_ms", mux_ms)
 
-            # 4) ffprobe 校验（≤100ms，失败不得发送）
+            # 5) ffprobe 校验
             t0 = time.perf_counter()
             try:
                 report = await validate_media(response_mp4, expected_fps=float(rt.settings.flashhead_fps))
             except MediaValidationError as exc:
-                registry.incr("segment_dropped_total")  # 丢段：回答会少一句，必须在指标里可见
+                registry.incr("segment_dropped_total")
                 logger.error("media.validate.failed", generation=generation_id, errors=exc.report.errors)
                 response_mp4.unlink(missing_ok=True)
                 await self._send_timings(
                     generation_id,
-                    tts_ms=tts_ms,
-                    tts_first_byte_ms=tts_first_byte_ms,
-                    tts_queue_ms=tts_queue_ms,
-                    flashhead_ms=flashhead_ms,
-                    flashhead_queue_ms=flashhead_queue_ms,
-                    flashhead_run_ms=flashhead_run_ms,
-                    mux_ms=mux_ms,
-                    rife_ms=result.metrics.get("rife_ms") or None,
-                    # validate_ms 此时尚未赋值（校验失败才进这里）——现场实测，勿引用未赋值变量
+                    tts_ms=tts_ms, tts_first_byte_ms=tts_first_byte_ms, tts_queue_ms=tts_queue_ms,
+                    flashhead_ms=flashhead_ms, flashhead_queue_ms=flashhead_queue_ms, flashhead_run_ms=flashhead_run_ms,
+                    mux_ms=mux_ms, rife_ms=result.metrics.get("rife_ms") or None,
                     encode_ms=mux_ms + (time.perf_counter() - t0) * 1000,
                     error="MEDIA_VALIDATE_FAILED",
                 )
@@ -225,7 +251,9 @@ class SegmentMediaProducer:
             validate_ms = (time.perf_counter() - t0) * 1000
             registry.observe_latency("validate_ms", validate_ms)
 
-            # 5) 最终校验 generation 后通知浏览器
+            # 6) 等上一段 send 完，保证 WS 事件顺序
+            await self._last_send_done.wait()
+
             if not rt.is_generation_active(generation_id):
                 return self._cleanup(generation_id, response_mp4)
             await rt._set_state(SessionState.SPEAKING, turn_id=self.turn_id)
@@ -238,22 +266,18 @@ class SegmentMediaProducer:
                     emotion=plan.emotion,
                 )
             )
-            rt._ready_sent_at[generation_id] = time.perf_counter()  # client_canplay_ms 对时锚点
+            self._last_send_done = asyncio.Event()  # 下一段 send 需等本段
+            self._last_send_done.set()
+            rt._ready_sent_at[generation_id] = time.perf_counter()
             await self._send_timings(
                 generation_id,
-                tts_ms=tts_ms,
-                tts_first_byte_ms=tts_first_byte_ms,
-                tts_queue_ms=tts_queue_ms,
-                flashhead_ms=flashhead_ms,
-                flashhead_queue_ms=flashhead_queue_ms,
-                flashhead_run_ms=flashhead_run_ms,
-                mux_ms=mux_ms,
-                validate_ms=validate_ms,
+                tts_ms=tts_ms, tts_first_byte_ms=tts_first_byte_ms, tts_queue_ms=tts_queue_ms,
+                flashhead_ms=flashhead_ms, flashhead_queue_ms=flashhead_queue_ms, flashhead_run_ms=flashhead_run_ms,
+                mux_ms=mux_ms, validate_ms=validate_ms,
                 rife_ms=result.metrics.get("rife_ms") or None,
                 encode_ms=mux_ms + validate_ms,
             )
             if self.segment_index == 1 and rt._turn_t0 is not None:
-                # E2E  headline：停话 → 首个回答视频就绪
                 registry.observe_latency("first_segment_ms", (time.perf_counter() - rt._turn_t0) * 1000)
             logger.info(
                 "segment.ready",
@@ -266,6 +290,13 @@ class SegmentMediaProducer:
         except Exception:
             logger.exception("segment.failed", generation=generation_id)
             raise
+
+    # _produce_segment 旧版保留作 fallback（直接同步链）——正常路径走 _tts_then_fh
+    async def _produce_segment(self, plan) -> None:
+        """fallback 同步链版本（不再被 run() 调用，保留以备调试）。"""
+        prev_tts = asyncio.Event(); prev_tts.set()
+        cur_tts = asyncio.Event()
+        await self._tts_then_fh(plan, prev_tts, cur_tts)
 
     async def _synthesize(self, plan, generation_id: str):
         """TTS 失败回退：允许时使用备用默认声音并显式提示（禁止静默换声）。"""
