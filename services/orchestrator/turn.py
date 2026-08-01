@@ -153,7 +153,12 @@ class SegmentMediaProducer:
         """
         rt = self.runtime
         self.segment_index += 1
-        generation_id = await rt.next_generation_id(self.segment_index)
+        # 2026-08-01 修：捕获本地副本。\`self.segment_index\` 是多 task 共享状态，T(N+1) 的
+        # \`+= 1\` 会让 T(N) 后续读 \`self.segment_index\` 拿到错位的值，导致
+        # response_XX.mp4 文件名错位（用户复报"只讲最后一句"——T1 写到了
+        # response_02.mp4 位置，被 T2 覆盖）。
+        seg_idx = self.segment_index
+        generation_id = await rt.next_generation_id(seg_idx)
         out_dir = rt.settings.media_root_path / rt.session_id / self.turn_id
         out_dir.mkdir(parents=True, exist_ok=True)
         started = time.perf_counter()
@@ -227,7 +232,7 @@ class SegmentMediaProducer:
 
             # 4) Mux
             t0 = time.perf_counter()
-            response_mp4 = out_dir / f"response_{self.segment_index:02d}.mp4"
+            response_mp4 = out_dir / f"response_{seg_idx:02d}.mp4"
             await mux_response(result.video_no_audio, audio.wav_path, response_mp4)
             mux_ms = (time.perf_counter() - t0) * 1000
             registry.observe_latency("mux_ms", mux_ms)
@@ -278,7 +283,7 @@ class SegmentMediaProducer:
                 rife_ms=result.metrics.get("rife_ms") or None,
                 encode_ms=mux_ms + validate_ms,
             )
-            if self.segment_index == 1 and rt._turn_t0 is not None:
+            if seg_idx == 1 and rt._turn_t0 is not None:
                 registry.observe_latency("first_segment_ms", (time.perf_counter() - rt._turn_t0) * 1000)
             logger.info(
                 "segment.ready",

@@ -39,6 +39,9 @@ class FlashHeadJob:
     # Lite 默认 25fps × 512×512（与旧 416×720 / 24fps 不一致；上层 mux 时会处理对齐）
     fps: int = 25
     size: str = "512*512"
+    # 2026-08-01 段间 pipeline 优化后，orchestrator 显式传入 seg_idx（避免读
+    # 共享 self.segment_index 读到错位的值，导致 no_audio 文件名错乱）
+    seg_idx: int = 0
 
 
 @dataclass
