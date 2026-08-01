@@ -80,8 +80,10 @@ class TurnTimings(WsEventBase):
     stt_ms: float | None = None  # 停话→最终转写
     llm_ms: float | None = None  # 转写→本段文本就绪（段1=首token路径；后续段=分段等待）
     tts_ms: float | None = None
-    liveact_ms: float | None = None  # LiveAct 全链路（含 RIFE，rife_ms 单列）
-    rife_ms: float | None = None
+    # 2026-08-01 拓扑反转：主路径 SoulX-FlashHead Lite；`liveact_ms` 字段保留为旧 LiveAct 双卡路径的镜像值，30 天回退窗口
+    flashhead_ms: float | None = None  # FlashHead Lite 全链路（不含 RIFE）
+    liveact_ms: float | None = None  # @deprecated LiveAct 全链路（含 RIFE）；与 flashhead_ms 镜像同值
+    rife_ms: float | None = None  # @deprecated MVP 不启用 RIFE
     encode_ms: float | None = None  # mux + ffprobe 校验
     e2e_ready_ms: float | None = None  # E2E：停话→本段 ready 发出
     error: str | None = None  # 非 None = 本段失败原因：失败轮次也必发（故障时瀑布正是排障现场）

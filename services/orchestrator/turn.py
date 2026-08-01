@@ -70,8 +70,8 @@ class SegmentMediaProducer:
         """分段时延分解事件（DEBUG 瀑布图数据源；Network/Browser 段由前端 canplay 补测）。
 
         成功与失败路径都必发：故障轮次正是瀑布图的排障现场，不许空白（§15.2）。
-        字段名沿用历史 `flashhead_ms` 旧名 `liveact_ms`：DEBUG 端按字符串兼容消费，
-        AGENTS 历史约束——保持 schema 兼容以免外部监控断流。
+        2026-08-01 拓扑反转：主字段 `flashhead_ms`，旧 `liveact_ms` 镜像同值保留 30 天回退
+        （AGENTS 历史约束——保持 schema 兼容以免外部监控断流）。
         """
         rt = self.runtime
         e2e_ms = None
@@ -86,7 +86,8 @@ class SegmentMediaProducer:
                 stt_ms=rt._turn_stt_ms,
                 llm_ms=self._seg_llm_ms,
                 tts_ms=tts_ms,
-                liveact_ms=flashhead_ms,  # 字段保留 `liveact_ms` 兼容旧 DEBUG
+                flashhead_ms=flashhead_ms,  # 2026-08-01 拓扑反转：主路径字段
+                liveact_ms=flashhead_ms,  # @deprecated 旧 LiveAct 字段镜像同值，30 天回退
                 rife_ms=rife_ms,
                 encode_ms=encode_ms,
                 e2e_ready_ms=e2e_ms,

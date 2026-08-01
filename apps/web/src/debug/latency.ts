@@ -15,8 +15,11 @@ export interface SegmentLatency {
   sttMs: number | null;
   llmMs: number | null;
   ttsMs: number | null;
-  liveactMs: number | null;
-  rifeMs: number | null;
+  // 2026-08-01 拓扑反转：主读 `flashheadMs`（FlashHead Lite 推理耗时）；
+  // `liveactMs` 保留读旧 WS 事件 `liveact_ms` 字段，30 天回退窗口。
+  flashheadMs: number | null;
+  liveactMs: number | null; // @deprecated 旧 LiveAct 双卡路径
+  rifeMs: number | null; // @deprecated MVP 不启用 RIFE
   encodeMs: number | null;
   e2eReadyMs: number | null; // 停话→本段 ready 发出（服务端钟）
   error: string | null; // 非空 = 本段失败原因（失败轮次也发 turn.timings）
@@ -47,6 +50,7 @@ function upsert(generationId: string): SegmentLatency {
       sttMs: null,
       llmMs: null,
       ttsMs: null,
+      flashheadMs: null,
       liveactMs: null,
       rifeMs: null,
       encodeMs: null,
@@ -81,6 +85,8 @@ export function noteTimings(t: TurnTimingsEvent): void {
   seg.sttMs = t.stt_ms;
   seg.llmMs = t.llm_ms;
   seg.ttsMs = t.tts_ms;
+  // 2026-08-01 拓扑反转：主字段 `flashhead_ms`；若服务端只发了旧 `liveact_ms`（旧 LiveAct 路径）则兜底读
+  seg.flashheadMs = t.flashhead_ms ?? t.liveact_ms;
   seg.liveactMs = t.liveact_ms;
   seg.rifeMs = t.rife_ms;
   seg.encodeMs = t.encode_ms;
@@ -130,9 +136,10 @@ export function buildWaterfall(seg: SegmentLatency): string {
     { key: "LLM", ms: seg.llmMs },
     { key: "TTS", ms: seg.ttsMs },
     {
-      key: "LiveAct",
-      ms: seg.liveactMs,
-      note: seg.rifeMs != null && seg.rifeMs > 0 ? `含RIFE ${Math.round(seg.rifeMs)}ms` : undefined,
+      key: "FlashHead", // 2026-08-01 拓扑反转：主引擎 SoulX-FlashHead Lite（单卡 GPU0）
+      ms: seg.flashheadMs ?? seg.liveactMs, // 兜底读旧字段，30 天回退窗口
+      // RIFE 已 deprecated（V1.0 spec §9.5：补帧不解决生成落后）；保留 note 仅当确有数据
+      note: seg.rifeMs != null && seg.rifeMs > 0 ? `含RIFE ${Math.round(seg.rifeMs)}ms（已 deprecated）` : undefined,
     },
     { key: "Encode", ms: seg.encodeMs },
     { key: "Network", ms: seg.networkMs },
