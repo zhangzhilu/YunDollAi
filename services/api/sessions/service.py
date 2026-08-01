@@ -49,7 +49,9 @@ async def create_session(session: AsyncSession, user: models.User) -> models.Ses
     )
     voice_version = (await session.execute(stmt)).scalar_one_or_none()
 
-    reference_image = appearance_version.normalized_416x720 if appearance_version else ""
+    # 2026-08-01 拓扑反转：FlashHead Lite 期望 512×512 输入；旧的 416×720 是 LiveAct 双卡规格，
+    # 当参考图喂给 FlashHead 会出现"参考图找不到/默认占位"问题。
+    reference_image = appearance_version.normalized_512x512 if appearance_version else ""
     provider_voice_id = voice_version.provider_voice_id if voice_version else ""
 
     sess = models.Session(

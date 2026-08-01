@@ -340,11 +340,11 @@ h2 {
   color: rgba(255, 170, 185, 0.95);
 }
 
-/* 手机窄屏：视频居中裁剪、文本区落底部、圆环略小 */
+/* 手机窄屏：保持视频贴左（与桌面一致），仅左右羽化；2026-08-01 取消居中——用户希望视频在左
+   （与默认状态循环位置一致，不被推到中间）。文本区在底部保持。 */
 @media (max-width: 640px) {
   .chat-page.immersive .player {
-    left: 50%;
-    transform: translateX(-50%);
+    /* left:0 / no transform —— 沿用桌面规则；mask 仍给左右各 8% 羽化避免边缘硬切 */
     mask-image: linear-gradient(to right, transparent 0, #000 8%, #000 92%, transparent 100%);
     -webkit-mask-image: linear-gradient(to right, transparent 0, #000 8%, #000 92%, transparent 100%);
   }
