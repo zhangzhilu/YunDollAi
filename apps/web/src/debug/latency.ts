@@ -19,6 +19,7 @@ export interface SegmentLatency {
   rifeMs: number | null;
   encodeMs: number | null;
   e2eReadyMs: number | null; // 停话→本段 ready 发出（服务端钟）
+  error: string | null; // 非空 = 本段失败原因（失败轮次也发 turn.timings）
   // 前端补测
   recvAt: number | null; // performance.now()：收到 response.video.ready
   networkMs: number | null; // /media 媒体拉取跨度（含 range 请求）
@@ -50,6 +51,7 @@ function upsert(generationId: string): SegmentLatency {
       rifeMs: null,
       encodeMs: null,
       e2eReadyMs: null,
+      error: null,
       recvAt: null,
       networkMs: null,
       browserMs: null,
@@ -83,6 +85,7 @@ export function noteTimings(t: TurnTimingsEvent): void {
   seg.rifeMs = t.rife_ms;
   seg.encodeMs = t.encode_ms;
   seg.e2eReadyMs = t.e2e_ready_ms;
+  seg.error = t.error ?? null;
   emit();
 }
 
@@ -139,7 +142,13 @@ export function buildWaterfall(seg: SegmentLatency): string {
   const serverTotal = (seg.vadMs ?? 0) + (seg.e2eReadyMs ?? 0);
   const tail = seg.clientTailMs ?? 0;
   const total = serverTotal + tail;
-  if (total <= 0) return "（等待本段数据…）";
+
+  const lines: string[] = [];
+  if (seg.error) lines.push(`✗ 本段失败：${seg.error}`);
+  if (total <= 0) {
+    lines.push("（等待本段数据…）");
+    return lines.join("\n");
+  }
 
   const W = 30; // 条区宽度（字符）
   const bar = (start: number, ms: number): string => {
@@ -150,14 +159,14 @@ export function buildWaterfall(seg: SegmentLatency): string {
   };
   const fmt = (ms: number) => `${Math.round(ms)}ms`;
 
-  const lines: string[] = [];
   lines.push(`0ms${" ".repeat(Math.max(1, W))}${fmt(total)}`);
   let cursor = 0; // 当前段起点（ms）
   stages.forEach((stage, i) => {
     const branch = i === stages.length - 1 ? "└─" : "├─";
     const label = stage.key.padEnd(8);
     if (stage.ms == null) {
-      lines.push(`${branch} ${label}（测量中…）`);
+      // 失败段的空字段 = 流程未到达（非"测量中"），不许误导
+      lines.push(`${branch} ${label}${seg.error ? "（未到达）" : "（测量中…）"}`);
       return;
     }
     const note = stage.note ? ` ${stage.note}` : "";

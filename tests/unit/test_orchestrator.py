@@ -286,6 +286,48 @@ async def test_latency_anchors_observed_on_natural_turn(tmp_path) -> None:
     await manager.remove("session_metrics")
 
 
+async def test_failed_segment_still_sends_timings(tmp_path) -> None:
+    """LiveAct 失败（非取消）也必须发 TurnTimings：故障轮次正是瀑布图排障现场（§15.2）。
+
+    此前 TurnTimings 只在成功路径发送：2026-08-01 LiveAct 服务崩溃时每段静默
+    return，DEBUG 瀑布永远空白——恰恰在最需要排障的时刻没有数据。
+    """
+    from services.liveact_worker.worker import LiveActResult
+
+    settings = make_settings(tmp_path)
+    worker = create_worker(settings)
+    await worker.warmup()
+    manager = OrchestratorManager(settings, worker)
+    collector = EventCollector()
+    runtime = await manager.create(
+        session_id="session_failed",
+        snapshot=dict(SNAPSHOT, reference_image_path=_real_ref_image()),
+        send=collector,
+        stt=MockSTTProvider(STTConfig()),
+        llm=MockLLMProvider(),
+        tts=MockTTSProvider(tmp_path / "tts"),
+    )
+
+    async def fail_generate(job):
+        return LiveActResult(
+            status="failed", video_no_audio=None, error_code="LIVEACT_FAILED", metrics={}
+        )
+
+    worker.generate = fail_generate  # type: ignore[assignment]
+    await runtime._on_transcript("测试失败路径", True)
+    assert runtime._turn_task is not None
+    await asyncio.wait_for(runtime._turn_task, timeout=60)
+
+    assert not collector.of_type(ev.ResponseVideoReady), "失败段严禁发 ready"
+    timings = collector.of_type(ev.TurnTimings)
+    assert timings, "失败轮次也必须产生 turn.timings 事件（否则瀑布图空白）"
+    for t in timings:
+        assert t.error == "LIVEACT_FAILED", "失败段必须携带 error 原因"
+        assert t.tts_ms is not None, "失败前已完成的 TTS 锚点必须保留"
+        assert t.encode_ms is None and t.e2e_ready_ms is None, "未到达的段必须为 None"
+    await manager.remove("session_failed")
+
+
 async def test_client_ready_canplay_observed_exactly_once(tmp_path) -> None:
     """input.ready 上报：已知 generation 计一次 client_canplay_ms；重复/未知 id 不计。"""
     import time

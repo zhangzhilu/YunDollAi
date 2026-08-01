@@ -84,6 +84,7 @@ class TurnTimings(WsEventBase):
     rife_ms: float | None = None
     encode_ms: float | None = None  # mux + ffprobe 校验
     e2e_ready_ms: float | None = None  # E2E：停话→本段 ready 发出
+    error: str | None = None  # 非 None = 本段失败原因：失败轮次也必发（故障时瀑布正是排障现场）
 
 
 class AssetFallback(WsEventBase):

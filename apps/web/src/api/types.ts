@@ -87,6 +87,7 @@ export interface TurnTimingsEvent {
   rife_ms: number | null;
   encode_ms: number | null;
   e2e_ready_ms: number | null;
+  error?: string | null; // 非空 = 本段失败原因（失败轮次也发送，瀑布图须可见）
 }
 
 export type ServerEvent =

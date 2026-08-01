@@ -57,6 +57,41 @@ class SegmentMediaProducer:
             await rt._set_state(SessionState.IDLE, turn_id=self.turn_id)
         return reply
 
+    async def _send_timings(
+        self,
+        generation_id: str,
+        *,
+        tts_ms: float | None,
+        liveact_ms: float | None = None,
+        rife_ms: float | None = None,
+        encode_ms: float | None = None,
+        error: str | None = None,
+    ) -> None:
+        """分段时延分解事件（DEBUG 瀑布图数据源；Network/Browser 段由前端 canplay 补测）。
+
+        成功与失败路径都必发：故障轮次正是瀑布图的排障现场，不许空白（§15.2）。
+        """
+        rt = self.runtime
+        e2e_ms = None
+        if error is None and rt._turn_t0 is not None:
+            e2e_ms = (time.perf_counter() - rt._turn_t0) * 1000  # 停话→本段 ready 发出
+        await rt.send(
+            ev.TurnTimings(
+                turn_id=self.turn_id,
+                generation_id=generation_id,
+                segment_index=self.segment_index,
+                vad_ms=rt._turn_vad_ms,
+                stt_ms=rt._turn_stt_ms,
+                llm_ms=self._seg_llm_ms,
+                tts_ms=tts_ms,
+                liveact_ms=liveact_ms,
+                rife_ms=rife_ms,
+                encode_ms=encode_ms,
+                e2e_ready_ms=e2e_ms,
+                error=error,
+            )
+        )
+
     async def _produce_segment(self, plan) -> None:
         """一个短句的完整媒体链；每步之间都校验 generation 有效性。"""
         rt = self.runtime
@@ -93,6 +128,13 @@ class SegmentMediaProducer:
                 logger.warning(
                     "liveact.failed", generation=generation_id, status=result.status, error=result.error_code
                 )
+                await self._send_timings(
+                    generation_id,
+                    tts_ms=tts_ms,
+                    liveact_ms=result.metrics.get("liveact_ms"),
+                    rife_ms=result.metrics.get("rife_ms") or None,
+                    error=result.error_code or f"LIVEACT_{result.status.upper()}",
+                )
                 return
             if not rt.is_generation_active(generation_id):
                 return self._cleanup(generation_id, result.video_no_audio)
@@ -113,6 +155,14 @@ class SegmentMediaProducer:
                 registry.incr("segment_dropped_total")  # 丢段：回答会少一句，必须在指标里可见
                 logger.error("media.validate.failed", generation=generation_id, errors=exc.report.errors)
                 response_mp4.unlink(missing_ok=True)
+                await self._send_timings(
+                    generation_id,
+                    tts_ms=tts_ms,
+                    liveact_ms=result.metrics.get("liveact_ms"),
+                    rife_ms=result.metrics.get("rife_ms") or None,
+                    encode_ms=mux_ms + validate_ms,
+                    error="MEDIA_VALIDATE_FAILED",
+                )
                 return
             validate_ms = (time.perf_counter() - t0) * 1000
             registry.observe_latency("validate_ms", validate_ms)
@@ -131,24 +181,12 @@ class SegmentMediaProducer:
                 )
             )
             rt._ready_sent_at[generation_id] = time.perf_counter()  # client_canplay_ms 对时锚点
-            # 6) 时延分解事件（DEBUG 瀑布图；Network/Browser 段由前端 canplay 补测）
-            e2e_ms = (
-                (time.perf_counter() - rt._turn_t0) * 1000 if rt._turn_t0 is not None else None
-            )
-            await rt.send(
-                ev.TurnTimings(
-                    turn_id=self.turn_id,
-                    generation_id=generation_id,
-                    segment_index=self.segment_index,
-                    vad_ms=rt._turn_vad_ms,
-                    stt_ms=rt._turn_stt_ms,
-                    llm_ms=self._seg_llm_ms,
-                    tts_ms=tts_ms,
-                    liveact_ms=result.metrics.get("liveact_ms"),
-                    rife_ms=result.metrics.get("rife_ms") or None,
-                    encode_ms=mux_ms + validate_ms,
-                    e2e_ready_ms=e2e_ms,
-                )
+            await self._send_timings(
+                generation_id,
+                tts_ms=tts_ms,
+                liveact_ms=result.metrics.get("liveact_ms"),
+                rife_ms=result.metrics.get("rife_ms") or None,
+                encode_ms=mux_ms + validate_ms,
             )
             if self.segment_index == 1 and rt._turn_t0 is not None:
                 # E2E  headline：停话 → 首个回答视频就绪
