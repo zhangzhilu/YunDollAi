@@ -35,6 +35,7 @@ liveact-up / systemd），块边界检查点可覆盖块间异常这一常见情
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import queue
 import shutil
@@ -413,7 +414,14 @@ def run_job(ctx, args, job: dict, checkpoint) -> dict:
     audio_embedding = get_embedding(audio[0], ctx["wav2vec_fe"], ctx["audio_encoder"], device=device)
     audio_len = audio_ori.size(1) / sr_ori
 
-    iter_total_num = int(audio_len / (vae_stride[0] * blksz_lst[-1] / fps)) + 1
+    # 出片帧数必须对齐音频时长（阶段 5.5 实测：官方公式把首块也按 32 帧计，
+    # 实际首块仅 21 帧——音频 ≤2.67s 时少出 11 帧吞掉句尾语音；>2.67s 时又多出
+    # 近 1 秒超出音频，mux 后音画时长差 >100ms 被 validate 丢段）。
+    # 块量化生成只能按整块出，这里生成到覆盖目标后在下文裁到精确帧数（误差 ≤1 帧）。
+    target_frames = math.ceil(audio_len * fps)
+    first_block_frames = (blksz_lst[0] - 1) * vae_stride[0] + 1  # 21
+    cont_block_frames = blksz_lst[-1] * vae_stride[0]  # 32
+    iter_total_num = 1 + max(0, math.ceil((target_frames - first_block_frames) / cont_block_frames))
     gen_video_list = []
     prev_latent = None
     block_ms: list[float] = []
@@ -502,6 +510,11 @@ def run_job(ctx, args, job: dict, checkpoint) -> dict:
 
     t_post = time.perf_counter()
     videos_u8 = torch.concat(gen_video_list, dim=2).permute((0, 2, 3, 4, 1))[0]  # [F,H,W,C] uint8
+    # 裁到音频目标帧数：块尾超出音频的帧是静音外推（嘴型空窗），留着会让
+    # mux 后音画时长差破 100ms 校验线（误差 ≤1 帧，RIFE 后 ≤2 帧 ≈83ms 内）
+    if videos_u8.shape[0] > target_frames:
+        log("trim to audio", job_id=job["job_id"], from_frames=int(videos_u8.shape[0]), to=target_frames)
+        videos_u8 = videos_u8[:target_frames]
 
     out_fps = fps
     rife_ms = 0.0

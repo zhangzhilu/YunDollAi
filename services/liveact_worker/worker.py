@@ -150,6 +150,10 @@ class LiveActWorker:
             "-y",
             "-loop",
             "1",
+            "-framerate",
+            "24",
+            "-t",
+            str(duration),
             "-i",
             str(job.reference_image),
             "-f",
@@ -159,7 +163,10 @@ class LiveActWorker:
             "-i",
             f"aevalsrc=0:s=48000:d={duration}",
             "-filter_complex",
-            f"[0:v]scale=416:720,zoompan=z='1+0.02*sin(2*PI*on/24)':d={int(duration * self.settings.liveact_fps)}:"
+            # d=1 + 输入侧 -framerate 24 -t duration：帧数=音频时长×24（±1 帧），
+            # 与真实出片「帧数对齐音频」同规格；d=int(duration*fps) 的写法在
+            # 24fps 输出下会让视频/音频时长差顶到 100ms 校验线（实测 101ms 丢段）
+            "[0:v]scale=416:720,zoompan=z='1+0.02*sin(2*PI*on/24)':d=1:"
             "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=416x720:fps=24,format=yuv420p[v]",
             "-map",
             "[v]",

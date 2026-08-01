@@ -160,7 +160,8 @@ class SegmentMediaProducer:
                     tts_ms=tts_ms,
                     liveact_ms=result.metrics.get("liveact_ms"),
                     rife_ms=result.metrics.get("rife_ms") or None,
-                    encode_ms=mux_ms + validate_ms,
+                    # validate_ms 此时尚未赋值（校验失败才进这里）——现场实测，勿引用未赋值变量
+                    encode_ms=mux_ms + (time.perf_counter() - t0) * 1000,
                     error="MEDIA_VALIDATE_FAILED",
                 )
                 return

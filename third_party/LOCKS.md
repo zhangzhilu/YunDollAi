@@ -38,7 +38,7 @@
 
 ## 服务化封装（阶段 5.4，`services/liveact_worker/server.py` 对 generate.py@ac8579b 的移植偏离）
 
-推理循环移植到常驻 HTTP 服务（third_party 不打补丁），偏离点：① 每 job 清零 KV cache（上游跨 input_json 条目复用脏 KV）；② 块边界广播检查点（取消/超时双 rank 同步退出）；③ 仅 rank0 写盘（上游双 rank 重复写同一 mp4）；④ 输出无声视频（音频由上层 mux）；⑤ 同参考图 CLIP/VAE 编码缓存；⑥ **出帧在 GPU 上归一化到 uint8**——torchrun 强制 `OMP_NUM_THREADS=1`，上游 `(videos+1)/2` CPU bf16 逐元素运算是单线程模拟（实测 6s 视频 ~30s），GPU 归一化 + imageio uint8 直写后后处理 <3s；⑦ 导出绕开 diffusers `export_to_video`（其内部 `frame*255` 假定 float 输入，uint8 会回绕），用 imageio.get_writer 直写。
+推理循环移植到常驻 HTTP 服务（third_party 不打补丁），偏离点：① 每 job 清零 KV cache（上游跨 input_json 条目复用脏 KV）；② 块边界广播检查点（取消/超时双 rank 同步退出）；③ 仅 rank0 写盘（上游双 rank 重复写同一 mp4）；④ 输出无声视频（音频由上层 mux）；⑤ 同参考图 CLIP/VAE 编码缓存；⑥ **出帧在 GPU 上归一化到 uint8**——torchrun 强制 `OMP_NUM_THREADS=1`，上游 `(videos+1)/2` CPU bf16 逐元素运算是单线程模拟（实测 6s 视频 ~30s），GPU 归一化 + imageio uint8 直写后后处理 <3s；⑦ 导出绕开 diffusers `export_to_video`（其内部 `frame*255` 假定 float 输入，uint8 会回绕），用 imageio.get_writer 直写；⑧ **出帧数按音频时长定长**（2026-08-01 阶段 5.5）——上游 `iter_total_num = int(audio_len/(4*8/fps))+1` 把首块也按 32 帧计（实际首块仅 21 帧）：音频 ≤2.67s 时少出 11 帧吞句尾语音，更长时又多出近 1 秒静音外推帧，mux 后音画时长差破 100ms 校验线丢段（实测段2 123ms）。改为 `1 + ceil((ceil(audio_len*fps) - 21)/32)` 生成到覆盖后裁到 `ceil(audio_len*fps)` 帧（误差 ≤1 帧），再进 RIFE。
 
 ## ⚠️ 许可证风险（阶段0 发现）
 
