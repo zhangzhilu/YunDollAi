@@ -239,12 +239,18 @@ h2 {
   position: absolute;
   bottom: calc(26px + env(safe-area-inset-bottom));
   right: calc(72px + env(safe-area-inset-right));
+  width: 68px; /* 与圆环同宽：子项（状态文字/打断）相对圆环居中对齐 */
   display: flex;
   flex-direction: column;
-  /* 子项一律右对齐：dock 宽度随状态文字变化，若居中会让圆球左右漂 */
-  align-items: flex-end;
+  align-items: center;
   gap: 12px;
   z-index: 6;
+}
+
+.orb-caption,
+.orb-dock .interrupt-text {
+  width: max-content; /* 文字可比 dock 宽，向两侧均匀溢出 = 相对圆环居中 */
+  text-align: center;
 }
 
 .siri-orb {
