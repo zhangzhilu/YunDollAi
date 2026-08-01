@@ -160,7 +160,7 @@ def _run_generate(job: dict) -> dict:
     )
     import imageio
 
-    out_path = Path(job["out_path"])
+    out_path = Path(_resolve(job["out_path"]))
     out_path.parent.mkdir(parents=True, exist_ok=True)
     image_path = _resolve(job["image"])
     audio_path = _resolve(job["audio"])
