@@ -75,6 +75,56 @@ def log(msg: str, **kv) -> None:
     print(f"[liveact-server r{RANK}] {time.strftime('%H:%M:%S')} {msg} {extra}", flush=True)
 
 
+# 诊断打印（2026-08-01 噪点排查）：默认关，避免入仓后每个 liveact job 自动写 PNG + VAE 自重建影响性能。
+# 打开方式：LIVEACT_DEBUG_STATS=1 启动服务（或 LIVEACT_DEBUG_STATS=1 ./run_liveact.sh）。
+# 设计约束：诊断代码任何异常都不许影响推理本体（全部 try/except 兜底）。
+DEBUG_STATS = os.environ.get("LIVEACT_DEBUG_STATS", "0") == "1"
+
+
+def _tstats(name: str, t, **kv) -> None:
+    """张量体检：shape/mean/std/min/max/nan/inf 一行留痕。双 rank 各自打印（r0/r1 可互验）。"""
+    if not DEBUG_STATS:
+        return
+    try:
+        import torch as _th
+
+        f = t.detach().float()
+        log(
+            f"stats {name}",
+            shape="x".join(str(s) for s in t.shape),
+            mean=f"{f.mean().item():.4f}",
+            std=f"{f.std().item():.4f}",
+            min=f"{f.min().item():.3f}",
+            max=f"{f.max().item():.3f}",
+            nan=int(_th.isnan(f).sum()),
+            inf=int(_th.isinf(f).sum()),
+            **kv,
+        )
+    except Exception as exc:
+        log(f"stats {name} failed", err=repr(exc)[:120])
+
+
+def _dump_png(path, frame_u8, **kv) -> None:
+    """[3,H,W] uint8 帧存 PNG（GPU 张量亦可）。只 rank0 写盘，防双 rank 写同一文件。"""
+    if not DEBUG_STATS or RANK != 0:
+        return
+    try:
+        import imageio.v2 as imageio
+
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        imageio.imwrite(str(path), frame_u8.detach().permute(1, 2, 0).cpu().numpy())
+        log("dump png", path=str(path), **kv)
+    except Exception as exc:
+        log("dump png failed", path=str(path), err=repr(exc)[:120])
+
+
+def _f01_to_u8(t3hw):
+    """[-1,1] float [3,H,W] → uint8 [3,H,W]（非原位，不改输入）。"""
+    import torch as _th
+
+    return ((t3hw.float() + 1.0) / 2).clamp(0, 1).mul(255).round().to(_th.uint8)
+
+
 def _parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="LiveAct persistent HTTP server (dual-GPU SP)")
     # —— 与 generate.py 对齐的推理参数 ——
@@ -309,6 +359,8 @@ def setup_model(args) -> dict:
         fp4=args.fp4_gemm,
         block_offload=args.block_offload,
         rife=bool(args.rife_model),
+        attn=os.environ.get("LIVEACT_SP_ATTN", "SAGE_FP8_SM90(上游默认)"),
+        debug_stats=DEBUG_STATS,
     )
     return {
         "device": device,
@@ -374,6 +426,7 @@ def run_job(ctx, args, job: dict, checkpoint) -> dict:
             device, dtype=torch.bfloat16
         )
     ]
+    _tstats("text_ctx", context[0], job_id=job["job_id"])
 
     # 参考图编码缓存：同会话每段的 CLIP/VAE 输入完全相同
     cached = ctx["image_cache"].get(job["image"])
@@ -400,6 +453,21 @@ def run_job(ctx, args, job: dict, checkpoint) -> dict:
             ctx["image_cache"].clear()
         ctx["image_cache"][job["image"]] = cached
         log("image encoded (cache miss)", job_id=job["job_id"])
+        # —— 噪点排查探针：条件链路体检 + VAE 自重建（双 rank 都跑，
+        #    vae 可能是并行集合算子，只跑单边会挂对端；写图仅 rank0）——
+        _tstats("cond_image", cond_image, job_id=job["job_id"])
+        _tstats("clip_fea", clip_context, job_id=job["job_id"])
+        _tstats("cond_msk", msk, job_id=job["job_id"])
+        _tstats("cond_y", y, job_id=job["job_id"])
+        if DEBUG_STATS:
+            try:
+                rec = vae.decode(vae.encode(cond_image.to(vae.device)))
+                _tstats("vae_recon", rec, job_id=job["job_id"])
+                out_dir = Path(job["out_dir"])
+                _dump_png(out_dir / f"{job['job_id']}_vaerecon.png", _f01_to_u8(rec[0, :, 0]))
+                _dump_png(out_dir / f"{job['job_id']}_condsrc.png", _f01_to_u8(cond_image[0, :, 0]))
+            except Exception as exc:
+                log("vae recon probe failed", job_id=job["job_id"], err=repr(exc)[:200])
     clip_context, y, ref_target_masks = cached
     frame_num = (sum(blksz_lst) - 1) * 4 + 1
 
@@ -413,6 +481,7 @@ def run_job(ctx, args, job: dict, checkpoint) -> dict:
     audio, _sr = resample_audio(audio_ori, sr_ori)
     audio_embedding = get_embedding(audio[0], ctx["wav2vec_fe"], ctx["audio_encoder"], device=device)
     audio_len = audio_ori.size(1) / sr_ori
+    _tstats("audio_embedding", audio_embedding, job_id=job["job_id"])
 
     # 出片帧数必须对齐音频时长（阶段 5.5 实测：官方公式把首块也按 32 帧计，
     # 实际首块仅 21 帧——音频 ≤2.67s 时少出 11 帧吞掉句尾语音；>2.67s 时又多出
@@ -433,6 +502,19 @@ def run_job(ctx, args, job: dict, checkpoint) -> dict:
         audio_s=round(audio_len, 2),
         prompt=prompt[:24],
     )
+    log(
+        "job config",
+        job_id=job["job_id"],
+        seed=args.seed,
+        audio_cfg=args.audio_cfg,
+        fp4=args.fp4_gemm,
+        fp8_kv=args.fp8_kv_cache,
+        attn=os.environ.get("LIVEACT_SP_ATTN", "SAGE_FP8_SM90(上游默认)"),
+        size=args.size,
+        fps=fps,
+        timesteps=[float(t[0]) for t in timesteps],
+        blksz=blksz_lst,
+    )
 
     for blk in range(iter_total_num):
         reason = checkpoint()  # 块边界：取消/超时/对端失败，双 rank 同步
@@ -445,6 +527,7 @@ def run_job(ctx, args, job: dict, checkpoint) -> dict:
             audio_end_idx += (blk - 1) * blksz_lst[-1] * vae_stride[0]
         audio_embs = get_audio_emb(audio_embedding, audio_start_idx, audio_end_idx, device)
         y_cut = y[:, :, : frame_num // 4 + 1, ...]
+        _tstats("audio_embs", audio_embs, job_id=job["job_id"], blk=blk)
 
         with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
             f = blk if blk <= 1 else 1
@@ -456,6 +539,7 @@ def run_job(ctx, args, job: dict, checkpoint) -> dict:
                 dtype=torch.bfloat16,
                 device=device,
             )
+            _tstats("latent_init", latent, job_id=job["job_id"], blk=blk)
             for i in range(len(timesteps) - 1):
                 timestep = timesteps[i]
                 arg_c = {
@@ -494,16 +578,24 @@ def run_job(ctx, args, job: dict, checkpoint) -> dict:
                 latent = (1 - timesteps[i + 1][0] / 1000) * x0_pred + torch.randn_like(x0_pred) * (
                     timesteps[i + 1][0] / 1000
                 )
+                _tstats(f"noise_pred_s{i}", noise_pred, job_id=job["job_id"], blk=blk)
+                _tstats(f"x0_pred_s{i}", x0_pred, job_id=job["job_id"], blk=blk)
+            _tstats("latent_final", latent, job_id=job["job_id"], blk=blk)
             if f == 0:
                 _videos = vae.decode(latent.squeeze(0))
             else:
                 _latent = torch.concat([prev_latent[:, -3:], latent], dim=1)
                 _videos = vae.decode(_latent.squeeze(0))[:, :, 9:]
             prev_latent = latent
+            _tstats("videos", _videos, job_id=job["job_id"], blk=blk)
             # GPU 上直接归一化到 uint8：torchrun 强制 OMP_NUM_THREADS=1，
             # CPU bf16 逐元素运算是单线程模拟（实测 ~30s/6s 视频），必须在 GPU 完成
             _u8 = ((_videos + 1.0) / 2).clamp_(0, 1).mul_(255).round_().to(torch.uint8)
             gen_video_list.append(_u8.cpu())
+            if blk == 0:  # 首块首帧存图：无需浏览器即可肉眼确认出片质量
+                _dump_png(
+                    Path(job["out_dir"]) / f"{job['job_id']}_blk0_f0.png", _u8[0, :, 0], job_id=job["job_id"]
+                )
         torch.cuda.synchronize()
         block_ms.append((time.perf_counter() - t1) * 1000)
         log("block done", job_id=job["job_id"], blk=blk, ms=round(block_ms[-1], 1))

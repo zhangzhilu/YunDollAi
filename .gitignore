@@ -31,6 +31,10 @@ third_party/LightX2V/
 third_party/SageAttention/
 third_party/cutlass/
 
+# Asset backups (本地临时副本, 不入仓)
+seeds/assets/**/*.bak/
+
+
 # Models
 *.safetensors
 *.bin
