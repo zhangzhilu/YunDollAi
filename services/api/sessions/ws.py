@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -79,8 +80,15 @@ async def session_ws(websocket: WebSocket, session_id: str) -> None:
     from services.speech.stt import STTConfig, create_stt_provider
     from services.voice.providers import create_tts_provider
 
+    ws_alive = True
+
     async def send(event: ev.WsEventBase) -> None:
-        await websocket.send_text(event.model_dump_json())
+        # 连接关闭后迟到的下行事件（Turn 任务尾声/状态变更）直接丢弃（§10.4），
+        # 不能让 send-after-close 的 RuntimeError 炸 ASGI 日志。
+        if not ws_alive:
+            return
+        with contextlib.suppress(RuntimeError, WebSocketDisconnect):
+            await websocket.send_text(event.model_dump_json())
 
     manager = get_manager()
     runtime = await manager.create(
@@ -134,6 +142,7 @@ async def session_ws(websocket: WebSocket, session_id: str) -> None:
     except WebSocketDisconnect:
         pass
     finally:
+        ws_alive = False
         await manager.remove(session_id)
         async with session_scope() as db:
             sess = await db.get(models.Session, session_id)
