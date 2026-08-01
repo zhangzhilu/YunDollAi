@@ -82,6 +82,7 @@ class SegmentMediaProducer:
     async def _send_timings(
         self,
         generation_id: str,
+        seg_idx: int,  # 2026-08-01 段间 pipeline：传本地副本，与 generation_id 对应
         *,
         tts_ms: float | None,
         tts_first_byte_ms: float | None = None,
@@ -110,7 +111,7 @@ class SegmentMediaProducer:
             ev.TurnTimings(
                 turn_id=self.turn_id,
                 generation_id=generation_id,
-                segment_index=self.segment_index,
+                segment_index=seg_idx,  # 用本地副本，与 generation_id 对应
                 vad_ms=rt._turn_vad_ms,
                 stt_ms=rt._turn_stt_ms,
                 llm_ms=self._seg_llm_ms,
@@ -214,8 +215,7 @@ class SegmentMediaProducer:
                 logger.warning(
                     "flashhead.failed", generation=generation_id, status=result.status, error=result.error_code
                 )
-                await self._send_timings(
-                    generation_id,
+                await self._send_timings(generation_id, seg_idx,
                     tts_ms=tts_ms,
                     tts_first_byte_ms=tts_first_byte_ms,
                     tts_queue_ms=tts_queue_ms,
@@ -245,8 +245,7 @@ class SegmentMediaProducer:
                 registry.incr("segment_dropped_total")
                 logger.error("media.validate.failed", generation=generation_id, errors=exc.report.errors)
                 response_mp4.unlink(missing_ok=True)
-                await self._send_timings(
-                    generation_id,
+                await self._send_timings(generation_id, seg_idx,
                     tts_ms=tts_ms, tts_first_byte_ms=tts_first_byte_ms, tts_queue_ms=tts_queue_ms,
                     flashhead_ms=flashhead_ms, flashhead_queue_ms=flashhead_queue_ms, flashhead_run_ms=flashhead_run_ms,
                     mux_ms=mux_ms, rife_ms=result.metrics.get("rife_ms") or None,
@@ -275,8 +274,7 @@ class SegmentMediaProducer:
             self._last_send_done = asyncio.Event()  # 下一段 send 需等本段
             self._last_send_done.set()
             rt._ready_sent_at[generation_id] = time.perf_counter()
-            await self._send_timings(
-                generation_id,
+            await self._send_timings(generation_id, seg_idx,
                 tts_ms=tts_ms, tts_first_byte_ms=tts_first_byte_ms, tts_queue_ms=tts_queue_ms,
                 flashhead_ms=flashhead_ms, flashhead_queue_ms=flashhead_queue_ms, flashhead_run_ms=flashhead_run_ms,
                 mux_ms=mux_ms, validate_ms=validate_ms,

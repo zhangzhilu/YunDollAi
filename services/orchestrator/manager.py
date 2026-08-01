@@ -54,7 +54,8 @@ class SessionRuntime:
 
         self.state = SessionState.IDLE
         self.turn_seq = 0
-        self.active_generation_id: str | None = None
+        self.active_generation_id: str | None = None  # 旧：单活跃判断；2026-08-01 改用 _turn_invalidated
+        self._turn_invalidated: bool = False  # 当前 turn 是否被 invalidate（多 gen 共享）
         self._turn_task: asyncio.Task | None = None
         self._lock = asyncio.Lock()
         self.memory = ConversationMemory()
@@ -158,6 +159,7 @@ class SessionRuntime:
         async with self._lock:
             await self._invalidate_generation(reason="new_turn")
             self.turn_seq += 1
+            self._turn_invalidated = False  # 新 turn 重置标志
             turn_id = f"turn_{self.turn_seq:03d}"
             self._turn_t0 = self._speech_stopped_at  # E2E 起点：停话时刻
             # 新一轮的第一个 generation 在 turn 任务内逐段创建
@@ -195,9 +197,19 @@ class SessionRuntime:
             return generation_id
 
     def is_generation_active(self, generation_id: str) -> bool:
-        return not self._closed and self.active_generation_id == generation_id
+        """判断 generation 是否仍需处理（用于 cancel 检查点）。
+
+        2026-08-01 段间 pipeline 后多 generation 并行活跃，不能再用单 active_generation_id
+        判断。改为"当前 turn 未被 invalidate 且 session 未关闭"——任一 generation
+        都共享此标志。
+        """
+        return not self._closed and not self._turn_invalidated
 
     async def _invalidate_generation(self, reason: str) -> None:
+        # 2026-08-01 段间 pipeline：多 generation 并行活跃，invalidate 整个 turn（所有 gen）
+        # 而不仅是"当前 active_gen_id"。worker.request_cancel 只对 latest 有效，
+        # 实际取消靠 worker 端 lock + segment 完事后 is_generation_active 返 False 自然清理。
+        self._turn_invalidated = True
         old = self.active_generation_id
         self.active_generation_id = None
         if old:
