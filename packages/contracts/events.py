@@ -76,17 +76,25 @@ class TurnTimings(WsEventBase):
     turn_id: str
     generation_id: str
     segment_index: int
-    vad_ms: float | None = None  # VAD 停话判定窗（声学停话→判定触发）
+    # 2026-08-01 加细分字段：tts_first_byte / tts_queue / flashhead_queue / mux_validate
+    # 用户报"视频断断续续、延迟大"——加这些字段才能定位瓶颈
+    vad_ms: float | None = None  # VAD 停话判定窗
     stt_ms: float | None = None  # 停话→最终转写
-    llm_ms: float | None = None  # 转写→本段文本就绪（段1=首token路径；后续段=分段等待）
-    tts_ms: float | None = None
-    # 2026-08-01 拓扑反转：主路径 SoulX-FlashHead Lite；`liveact_ms` 字段保留为旧 LiveAct 双卡路径的镜像值，30 天回退窗口
+    llm_ms: float | None = None  # 转写→本段文本就绪
+    tts_ms: float | None = None  # TTS 全程（HTTP req→wav 落盘）
+    tts_first_byte_ms: float | None = None  # TTS 首字节延迟（HTTP req→第一字节）
+    tts_queue_ms: float | None = None  # TTS 排队/服务处理（first_byte - 网络时延估算）
+    # 2026-08-01 拓扑反转：主路径 SoulX-FlashHead Lite；`liveact_ms` 镜像同值保留 30 天回退
     flashhead_ms: float | None = None  # FlashHead Lite 全链路（不含 RIFE）
-    liveact_ms: float | None = None  # @deprecated LiveAct 全链路（含 RIFE）；与 flashhead_ms 镜像同值
+    flashhead_queue_ms: float | None = None  # FlashHead 锁/排队等待（POST→worker 接收）
+    flashhead_run_ms: float | None = None  # FlashHead 实际推理（worker 接收→完成）
+    liveact_ms: float | None = None  # @deprecated LiveAct 镜像同值
     rife_ms: float | None = None  # @deprecated MVP 不启用 RIFE
     encode_ms: float | None = None  # mux + ffprobe 校验
+    mux_ms: float | None = None  # 单独 mux（ffmpeg wav+mp4→mp4）
+    validate_ms: float | None = None  # 单独 ffprobe 校验
     e2e_ready_ms: float | None = None  # E2E：停话→本段 ready 发出
-    error: str | None = None  # 非 None = 本段失败原因：失败轮次也必发（故障时瀑布正是排障现场）
+    error: str | None = None  # 非 None = 本段失败原因
 
 
 class AssetFallback(WsEventBase):

@@ -62,7 +62,13 @@ class SegmentMediaProducer:
         generation_id: str,
         *,
         tts_ms: float | None,
+        tts_first_byte_ms: float | None = None,
+        tts_queue_ms: float | None = None,
         flashhead_ms: float | None = None,
+        flashhead_queue_ms: float | None = None,
+        flashhead_run_ms: float | None = None,
+        mux_ms: float | None = None,
+        validate_ms: float | None = None,
         rife_ms: float | None = None,
         encode_ms: float | None = None,
         error: str | None = None,
@@ -70,8 +76,9 @@ class SegmentMediaProducer:
         """分段时延分解事件（DEBUG 瀑布图数据源；Network/Browser 段由前端 canplay 补测）。
 
         成功与失败路径都必发：故障轮次正是瀑布图的排障现场，不许空白（§15.2）。
-        2026-08-01 拓扑反转：主字段 `flashhead_ms`，旧 `liveact_ms` 镜像同值保留 30 天回退
-        （AGENTS 历史约束——保持 schema 兼容以免外部监控断流）。
+        2026-08-01 拓扑反转：主字段 `flashhead_ms`，旧 `liveact_ms` 镜像同值保留 30 天回退。
+        2026-08-01 加细分：tts_first_byte / tts_queue / flashhead_queue / flashhead_run /
+        mux / validate — 用户报"视频断续+延迟大"，用这些字段定位瓶颈。
         """
         rt = self.runtime
         e2e_ms = None
@@ -86,29 +93,48 @@ class SegmentMediaProducer:
                 stt_ms=rt._turn_stt_ms,
                 llm_ms=self._seg_llm_ms,
                 tts_ms=tts_ms,
-                flashhead_ms=flashhead_ms,  # 2026-08-01 拓扑反转：主路径字段
-                liveact_ms=flashhead_ms,  # @deprecated 旧 LiveAct 字段镜像同值，30 天回退
+                tts_first_byte_ms=tts_first_byte_ms,
+                tts_queue_ms=tts_queue_ms,
+                flashhead_ms=flashhead_ms,
+                flashhead_queue_ms=flashhead_queue_ms,
+                flashhead_run_ms=flashhead_run_ms,
+                liveact_ms=flashhead_ms,  # @deprecated 镜像
                 rife_ms=rife_ms,
                 encode_ms=encode_ms,
+                mux_ms=mux_ms,
+                validate_ms=validate_ms,
                 e2e_ready_ms=e2e_ms,
                 error=error,
             )
         )
 
     async def _produce_segment(self, plan) -> None:
-        """一个短句的完整媒体链；每步之间都校验 generation 有效性。"""
+        """一个短句的完整媒体链；每步之间都校验 generation 有效性。
+
+        2026-08-01 优化（用户报"视频断续+延迟大"）：
+        - 拆分 TTS 计时：tts_first_byte（首字节 = 模型开始吐音）vs tts_total（落盘完成）
+        - 拆分 FlashHead 计时：queue（锁/排队）vs run（实际推理）
+        - mux / validate 单独上报
+        """
         rt = self.runtime
         self.segment_index += 1
         generation_id = await rt.next_generation_id(self.segment_index)
         out_dir = rt.settings.media_root_path / rt.session_id / self.turn_id
         out_dir.mkdir(parents=True, exist_ok=True)
         started = time.perf_counter()
+        tts_ms = tts_first_byte_ms = tts_queue_ms = None
+        flashhead_ms = flashhead_queue_ms = flashhead_run_ms = None
+        mux_ms = validate_ms = None
 
         try:
             # 1) TTS（会话快照锁定的声音）
             t_tts = time.perf_counter()
             audio = await self._synthesize(plan, generation_id)
             tts_ms = (time.perf_counter() - t_tts) * 1000
+            tts_first_byte_ms = getattr(audio, "first_byte_ms", None)
+            # queue = 总 - first_byte；粗略拆分"服务处理"vs"传输"
+            if tts_first_byte_ms is not None and tts_ms is not None and tts_ms > tts_first_byte_ms:
+                tts_queue_ms = tts_ms - tts_first_byte_ms
             if not rt.is_generation_active(generation_id):
                 return self._cleanup(generation_id, audio.wav_path)
 
@@ -125,7 +151,25 @@ class SegmentMediaProducer:
                 fps=rt.settings.flashhead_fps,
                 size=rt.settings.flashhead_size,
             )
+            t_fh_post = time.perf_counter()
             result = await rt.worker.generate(job)
+            t_fh_done = time.perf_counter()
+            fh_total_ms = (t_fh_done - t_fh_post) * 1000
+            # worker.metrics.flashhead_ms 是 FlashHead worker 内部算的；与 orchestrator 端到端对比
+            # fh_total_ms = HTTP POST→收到响应（包含网络 + worker 端处理 + 网络回程）
+            if result.status == "success" and result.video_no_audio is not None:
+                # run_ms = worker 端实算（来自 metrics.flashhead_ms 或从 total 减去网络估算）
+                # 当前 metrics 提供 run_ms 的概率不一：以 metrics 优先，回退到 total
+                worker_run_ms = result.metrics.get("flashhead_ms")
+                if isinstance(worker_run_ms, (int, float)) and worker_run_ms > 0:
+                    flashhead_run_ms = float(worker_run_ms)
+                    flashhead_ms = flashhead_run_ms
+                    # queue = total - run（包含网络 + 锁等待 + worker 提交时间）
+                    flashhead_queue_ms = max(0.0, fh_total_ms - flashhead_run_ms)
+                else:
+                    flashhead_ms = fh_total_ms
+                    flashhead_run_ms = fh_total_ms
+                    flashhead_queue_ms = 0.0
             if result.status != "success" or result.video_no_audio is None:
                 if result.status == "cancelled":
                     return
@@ -135,14 +179,18 @@ class SegmentMediaProducer:
                 await self._send_timings(
                     generation_id,
                     tts_ms=tts_ms,
-                    flashhead_ms=result.metrics.get("flashhead_ms"),
+                    tts_first_byte_ms=tts_first_byte_ms,
+                    tts_queue_ms=tts_queue_ms,
+                    flashhead_ms=flashhead_ms,
+                    flashhead_queue_ms=flashhead_queue_ms,
+                    flashhead_run_ms=flashhead_run_ms,
                     rife_ms=result.metrics.get("rife_ms") or None,
                     error=result.error_code or f"FLASHHEAD_{result.status.upper()}",
                 )
                 return
             if not rt.is_generation_active(generation_id):
                 return self._cleanup(generation_id, result.video_no_audio)
-            registry.observe_latency("flashhead_ms", result.metrics.get("flashhead_ms", 0))
+            registry.observe_latency("flashhead_ms", flashhead_ms or 0)
 
             # 3) Mux：同一份 TTS WAV + 无声视频 → MP4（PTS 从 0）
             t0 = time.perf_counter()
@@ -162,7 +210,12 @@ class SegmentMediaProducer:
                 await self._send_timings(
                     generation_id,
                     tts_ms=tts_ms,
-                    flashhead_ms=result.metrics.get("flashhead_ms"),
+                    tts_first_byte_ms=tts_first_byte_ms,
+                    tts_queue_ms=tts_queue_ms,
+                    flashhead_ms=flashhead_ms,
+                    flashhead_queue_ms=flashhead_queue_ms,
+                    flashhead_run_ms=flashhead_run_ms,
+                    mux_ms=mux_ms,
                     rife_ms=result.metrics.get("rife_ms") or None,
                     # validate_ms 此时尚未赋值（校验失败才进这里）——现场实测，勿引用未赋值变量
                     encode_ms=mux_ms + (time.perf_counter() - t0) * 1000,
@@ -189,7 +242,13 @@ class SegmentMediaProducer:
             await self._send_timings(
                 generation_id,
                 tts_ms=tts_ms,
-                flashhead_ms=result.metrics.get("flashhead_ms"),
+                tts_first_byte_ms=tts_first_byte_ms,
+                tts_queue_ms=tts_queue_ms,
+                flashhead_ms=flashhead_ms,
+                flashhead_queue_ms=flashhead_queue_ms,
+                flashhead_run_ms=flashhead_run_ms,
+                mux_ms=mux_ms,
+                validate_ms=validate_ms,
                 rife_ms=result.metrics.get("rife_ms") or None,
                 encode_ms=mux_ms + validate_ms,
             )

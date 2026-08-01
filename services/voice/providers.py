@@ -48,6 +48,9 @@ class Audio:
     wav_path: Path
     duration_ms: int
     sample_rate: int = 48000
+    # 2026-08-01：增加延迟字段供 DEBUG 瀑布图定位瓶颈（用户报"视频断续+延迟大"）
+    first_byte_ms: float | None = None  # HTTP 请求→首字节延迟
+    request_total_ms: float | None = None  # 全程（与 tts_ms 等价；冗余字段方便观察）
 
 
 class TTSProvider(abc.ABC):
@@ -155,7 +158,7 @@ class MockTTSProvider(TTSProvider):
         base = 520.0 if "default" in voice_id else 330.0
         out = self.work_dir / "previews" / f"{voice_id}_{abs(hash(text)) % 99999}.wav"
         duration = synth_tone_wav(out, text, base_hz=base)
-        return Audio(wav_path=out, duration_ms=duration)
+        return Audio(wav_path=out, duration_ms=duration, first_byte_ms=None, request_total_ms=None)
 
     async def design_voice(self, description: str) -> list[VoiceCandidate]:
         self.require_capability("voice_design")
@@ -175,7 +178,7 @@ class MockTTSProvider(TTSProvider):
             base *= 0.9
         out = self.work_dir / "tts" / f"{request_id}.wav"
         duration = synth_tone_wav(out, text, base_hz=base)
-        return Audio(wav_path=out, duration_ms=duration)
+        return Audio(wav_path=out, duration_ms=duration, first_byte_ms=None, request_total_ms=None)
 
     async def delete_voice(self, voice_id: str) -> None:
         self.require_capability("delete_remote_voice")
@@ -233,19 +236,36 @@ class RemoteTTSProvider(TTSProvider):
 
     async def synthesize(self, text: str, voice_id: str, emotion: str, request_id: str) -> Audio:
         import httpx
+        import time as _time
 
         out = self.work_dir / "tts" / f"{request_id}.wav"
         out.parent.mkdir(parents=True, exist_ok=True)
+        t0 = _time.perf_counter()
+        first_byte_ms: float | None = None
         async with httpx.AsyncClient(base_url=self.base_url, timeout=60) as client:
-            resp = await client.post(
+            # 用 stream() 拿到首字节时延（首字节 = TTS 模型开始吐音）
+            async with client.stream(
+                "POST",
                 "/v1/audio/speech",
                 headers={"Authorization": f"Bearer {self.api_key}"} if self.api_key else {},
                 json={"model": self.model, "voice": voice_id, "input": text, "response_format": "wav"},
-            )
-            resp.raise_for_status()
-            out.write_bytes(resp.content)
+            ) as resp:
+                resp.raise_for_status()
+                # 累积 + 首字节
+                chunks: list[bytes] = []
+                async for chunk in resp.aiter_bytes():
+                    if not chunks:
+                        first_byte_ms = (_time.perf_counter() - t0) * 1000
+                    chunks.append(chunk)
+                content = b"".join(chunks)
+        out.write_bytes(content)
         duration_ms = _wav_duration_ms(out)
-        return Audio(wav_path=out, duration_ms=duration_ms)
+        return Audio(
+            wav_path=out,
+            duration_ms=duration_ms,
+            first_byte_ms=first_byte_ms,
+            request_total_ms=(_time.perf_counter() - t0) * 1000,
+        )
 
     async def delete_voice(self, voice_id: str) -> None:
         self.require_capability("delete_remote_voice")

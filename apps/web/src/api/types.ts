@@ -83,11 +83,18 @@ export interface TurnTimingsEvent {
   stt_ms: number | null;
   llm_ms: number | null;
   tts_ms: number | null;
+  // 2026-08-01 加细分：找"视频断续+延迟大"的瓶颈
+  tts_first_byte_ms?: number | null;
+  tts_queue_ms?: number | null;
   // 2026-08-01 拓扑反转：服务端 `flashhead_ms` 为主，`liveact_ms` 字段保留读旧版兼容
   flashhead_ms?: number | null;
+  flashhead_queue_ms?: number | null;
+  flashhead_run_ms?: number | null;
   liveact_ms: number | null; // @deprecated 旧 LiveAct 双卡路径用
   rife_ms: number | null; // @deprecated MVP 不启用 RIFE
   encode_ms: number | null;
+  mux_ms?: number | null;
+  validate_ms?: number | null;
   e2e_ready_ms: number | null;
   error?: string | null; // 非空 = 本段失败原因（失败轮次也发送，瀑布图须可见）
 }
