@@ -156,11 +156,17 @@ export function DualPlayer({ stateMedia, state, responseUrl, onResponseEnded, on
       />
       <style>{`
         .dual-player { position: relative; width: 100%; height: 100%; background: #000; overflow: hidden; }
-        /* 布局定稿（2026-07-31 界面设计.png）：视频贴左、height:100% 满高，宽度按比例；
-           右缘 18% 渐隐入黑过渡到文本区，左/上/下贴边不羽化；
-           A/B 同为 416×720 竖版同位：B 上屏即无缝覆盖 A，无跳变无闪切。
-           窄屏（视频比视口宽）改水平居中对称裁剪（见 ChatPage media query 的 .player 覆盖） */
-        .player { position: absolute; top: 0; bottom: 0; left: 0; width: auto; height: 100%; transition: opacity ${CROSSFADE_MS}ms ease;
+        /* 2026-08-01 修复：双播放器坐标位置不一致（用户复报）。
+           原 CSS \`width:auto; height:100%\` 依赖 video 元素 intrinsic 宽高比。
+           当 response.video.ready URL 加载失败/慢/未读到 metadata 时，浏览器 fallback 到
+           HTML video 默认 300x150 尺寸 → 计算出 300x720 的窄条形元素，与 idle 720x720
+           完全不同位不同尺寸 → 用户看到"位置不一样"。
+           修法：加 \`aspect-ratio: 1/1\` 强制保 1:1 比例（FlashHead Lite 输出 512x512），
+           配合 \`height:100%\` 算出 width = height = 720（720px 视口），不论 src 状态如何
+           A/B 元素始终是 720x720 贴左。\`object-fit: cover\` 适配未来非 1:1 源不裁切。 */
+        .player { position: absolute; top: 0; bottom: 0; left: 0; width: auto; height: 100%;
+          aspect-ratio: 1 / 1; max-width: 100%; object-fit: cover;
+          transition: opacity ${CROSSFADE_MS}ms ease;
           -webkit-mask-image: linear-gradient(to right, #000 0, #000 93%, transparent 100%);
           mask-image: linear-gradient(to right, #000 0, #000 93%, transparent 100%); }
         .player-b { opacity: 0; }
