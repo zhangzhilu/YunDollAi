@@ -1,85 +1,110 @@
 # 实施计划 — 当前阶段、完成项、阻塞项、下一步
 
-> 每阶段完成后更新本文件并输出 `docs/stages/stage-N-report.md`。最后更新：2026-07-31。
+> 每阶段完成后更新本文件并输出 `docs/stages/stage-N-report.md`。最后更新：2026-08-01。
 
 ## 阶段总览
 
 | 阶段 | 主题 | 状态 | 报告 |
 | --- | --- | --- | --- |
 | 0 | 硬件、版本与授权锁定 | ✅ 完成（含 1 项许可证阻塞上报） | [stage-0-report](stages/stage-0-report.md) |
-| 1 | 语音基础链路 | ✅ 完成（真实 Provider 验收通过：10 轮连续 Kimi 对话 + 端到端真实语音轮次） | [stage-1-report](stages/stage-1-report.md) |
+| 1 | 语音基础链路 | ✅ 完成（真实 Provider 验收通过：10 轮连续对话 + 端到端真实语音轮次；2026-08-01 LLM 由 Kimi 切到 MiniMax，Stage 1 需复核） | [stage-1-report](stages/stage-1-report.md) |
 | 2 | 默认角色与资产目录 | ✅ 完成（合成占位已替换：照片形象 + Qwen3-TTS 真实音色） | [stage-2-report](stages/stage-2-report.md) |
 | 3 | 网页与选择业务 | ✅ 完成（真机麦克风待 HTTPS 实测；对话页已按 界面.png 沉浸式改版） | [stage-3-report](stages/stage-3-report.md) |
-| 4 | 自定义照片与声音 | ⬜ 未开始（自定义声音克隆：OmniVoice 与 Qwen3-TTS-Base 试听对比后选型） | — |
-| 5 | LiveAct FP4 接入与基准（**双卡 RTX 5090**，2026-07-31 扩容） | 🔄 进行中（FP4 路线；2026-07-31 定稿**双卡共存 + RIFE×2**，跳过全矩阵直奔演示） | — |
+| 4 | 自定义照片与声音 | ⬜ 未开始（声音克隆候选择机） | — |
+| 5 | **FlashHead Lite 服务化与基准**（GPU0 单卡，2026-08-01 用户拍板反转） | 🔄 重启（5.5 节原 LiveAct 验收废弃；本阶段改写子步骤） | — |
 | 6 | 状态素材与短句媒体 | ⬜ 未开始 | — |
 | 7 | 完整状态机 | ⬜ 未开始 | — |
 | 8 | 公网发布 | ⬜ 未开始 | — |
-| 9 | 实验优化（RIFE 插帧；FP4 已提前并入阶段 5） | ⬜ 未开始 | — |
+| 9 | 实验优化（FP4 / RIFE / 流式 demo 与降级） | ⬜ 未开始 | — |
 
 > 注：阶段 0 上报的 1 项许可证阻塞（B1）已于 2026-07-31 由用户拍板解除，见「已解除」。
 
-### 阶段 5 子步骤（2026-07-31 定）
+## 阶段 5 — FlashHead Lite 服务化与基准（2026-08-01 重启）
+
+> **历史背景**：2026-07-31 拍板的"LiveAct FP4 + 双卡 + RIFE×2"路线（5.0/5.1/5.2/5.4 完成）已由用户在 2026-08-01 拍板作废，全 LiveAct 子步骤归档到 **5.H 废案**。新方案以 **SoulX-FlashHead Lite**（轻量流式）替换 LiveAct，固定单卡 GPU0；GPU1 让给 Qwen3-TTS。本节是新主计划。
+
+### 5.0 目标产出
+
+- `data/models/SoulX-FlashHead-1_3B/Model_Lite` + `data/models/wav2vec2-base-960h/` 权重落地
+- conda env `flashhead`（py3.10 + torch 2.7.x+cu128 + SageAttention 2.2.0 + flash-attn 2.8.0.post2 + FFmpeg）
+- `services/flashhead_worker/` 骨架：常驻 HTTP（127.0.0.1:10099）+ 启动预热 + RIFE/RIFE 旁路（默认关闭）+ JobKV 校验
+
+### 5.0 子步
 
 | 子步 | 内容 | 状态 |
 | --- | --- | --- |
-| 5.0 | 权重下载（魔搭 54.7GB 全量校验通过 + wav2vec）+ conda env `liveact`（py3.10 + torch 2.8.0+cu128 + vllm 0.11.0 + LightVAE + SoX） | ✅ |
-| 5.1 | 编译 SageAttention v2.2.0 + lightx2v_kernel（sm_120a）+ flash-attn 2.8.3 wheel + 卸载 xformers + SP 补丁（`LIVEACT_SP_ATTN`）——坑全记在 LOCKS.md「FP4 编译要点 / 运行时依赖修正」 | ✅ 2026-07-31 |
-| 5.2 | FP4 冒烟（单卡 + 双卡）：416×720 24fps 出片成功，实测下表 | ✅ 2026-07-31 |
-| 5.3 | 基准矩阵（单卡/双卡 × FP4/FP8 × offload 档位 × fps 24/16）——**2026-07-31 用户拍板跳过**，生产配置直接定稿（见下），矩阵降级为演示后优化项 | ⏩ 降级 |
-| 5.4 | 服务化（127.0.0.1 端口模式）接入 provider 接口替换 mock | ✅ 2026-07-31 |
-| 5.5 | 端到端真实对话验收 + stage-5-report | ⬜ |
+| 5.0.a | 权限 / 锚点下载：`huggingface-cli download Soul-AILab/SoulX-FlashHead-1_3B/Model_Lite` + `facebook/wav2vec2-base-960h`（魔搭优先）；写入 `data/models/`；sha256 + 体积校验 | ⬜ |
+| 5.0.b | 建 env `flashhead`：`python=3.10` + `torch==2.7.1`+`cu128` + `flash_attn==2.8.0.post2`（wheel 优先）+ `sageattention==2.2.0`（源码）+ `transformers/diffusers`（以官方 requirements.txt 为准，避用 xformers）+ `ffmpeg` | ⬜ |
+| 5.0.c | 直接跑官方 `inference_script_single_gpu_lite.sh`：96 FPS / 3 路并发 ≠ 真，但先确认模型装载 / 单卡无 OOM；出现 OOM 回到 5.0.b 调 flag | ⬜ |
+| 5.0.d | 与 LiveAct 旧权重（`data/models/LiveAct/`）共存决策：是删是归档，暂未拍板（与 opensource 冗余问题下回合决定） | ⬜ |
 
-**5.2 实测（2026-07-31，6 秒音频冒烟，稳态剔除 torch.compile 预热）：**
+### 5.1 服务化与契约
 
-| 配置 | 稳态耗时/1.33s 块 | 吞吐 | 显存峰值 |
-| --- | --- | --- | --- |
-| 单卡 FP4 + fp8_kv + t5_cpu + block_offload | 5.6–5.8s | ≈5.6 FPS | 31.7GB（贴顶，危险） |
-| **双卡 FP4 + bf16_kv + t5_cpu + block_offload + SAGE_AUTO** | **2.7–2.8s** | **≈11.7 FPS** | 25.3GB/卡（充裕） |
+- 把官方 `inference_script_single_gpu_lite.sh` 改成常驻 HTTP 服务：`POST /jobs` = 入参（image、wav、prompt）+ 出参（生成 mp4 路径）
+- 复用 LiteAct 服务化思路（见 5.H「服务化封装」可借鉴的方法清单），但 Lite 是单卡流式设计，需要重写 KV/缓冲策略
+- 默认参数：`CUDA_VISIBLE_DEVICES=0`、T5 CPU offload、Wav2Vec CPU、`--precision fp4`（如官方支持；否则 `--precision bf16`）、`--block_offload true`
+- 合约测试必须有：① 单请求正确出片 ② 同一参考图并发 3 路正确 ③ 模型常驻进程预热在前 ④ 取消不挂死
 
-- 双卡序列并行对半分 KV cache，bf16 KV 也放得下；`--fp8_kv_cache` 与 SP 不兼容（上游 dtype 缺陷），双卡勿用。
-- 单卡不放 offload 直接 OOM（29.9GB 已分配仍缺 640MiB）；双卡是主路径，单卡仅降级备用。
-- 11.7 FPS ≈ 半实时（24fps 的一半）：非实时出片设计不变；RIFE ×2 可补到 ~23 FPS，是否进关键路径由 5.3 决定。
-- torch.compile 预热显著（首块 90–127s），服务化必须常驻进程 + 启动预热，禁止按请求冷启动。
+### 5.2 基准与降级档
 
-**生产配置定稿（2026-07-31 用户拍板）= 双卡共存 + RIFE×2 进关键路径**：
+- 实测 416×720 24fps 单轮稳态 FPS、首段延迟、P95 出片时长
+- Lite 官方目标：单卡 ≈96 FPS / 3 路 ≥25 FPS；本地不达标回到 5.1 调 flag
+- 3 路并发场景固定为"标准降级档位"，记录到 `data/benchmarks/`
+- 与老 LiveAct 的 5.2 数据对比：不对比相对性能，只确认两条路径有独立、可追溯的基准点（避免胶水）
 
-- LiveAct 双卡 SP 出片：`--fp4_gemm --t5_cpu --block_offload` + bf16 KV + `LIVEACT_SP_ATTN=SAGE_AUTO`，25.3GB/卡。
-- ASR+TTS 常驻 9.7GB 分摊两卡剩余显存（~6GB/卡）。
-- RIFE×2 进关键路径：生成端降档 fps（12 或 16，服务化时实测定档）→ 插回 24fps 播放，有效出片 ≈23 FPS 接近实时。
-- 降级预案：若干扰实测发现语音被挤，切"语音钉 GPU1 + 出片钉 GPU0 单卡"（≈11 FPS 半实时）。
+### 5.3 接入 Provider 替换 Mock
 
-性能预期（官方数据）：单卡 5090 FP8 ≈ 6 FPS，双 H100 ≈ 20 FPS。对话流按分段生成 + 前端排队播放设计（已支持），RIFE×2 已拍板进关键路径（见上）。
+- 当前 `services/liveact_worker/server.py` 是 LiveAct 协议 → 改成 FlashHead 协议；保留 worker.py 改 `from server import *` 即可
+- `.env` 变量：`LIVEACT_*` 全部改 `FLASHHEAD_*`；`FLASHHEAD_SERVER_URL=http://127.0.0.1:10099`（**不是** 10098）
+- API `/health/flashhead`（替代 `/health/liveact`）+ 自检
+- 不预生成笛卡尔积（旧禁令保留）
 
-**5.4 实测（2026-07-31，c78367c，fps=12 + RIFE×2 定稿配置）：**
+### 5.4 端到端验收（stage-5-report）
 
-| 指标 | 实测 |
-| --- | --- |
-| 稳态块耗时（2.67s 视频/块） | 2.6–2.7s（有效出片 ≈23 FPS 近实时） |
-| RIFE×2（6s 段，75→149 帧） | 1.4–2.0s |
-| uint8 导出（169 帧） | 2.6s（GPU 归一化后；修复前 CPU 单线程 bf16 ~30s） |
-| 预热（含 torch.compile，缓存热） | 154s（冷 248s） |
-| 取消 | 块边界生效，双 rank 同步退出无 NCCL 挂死 |
-| 双卡共存显存 | GPU0=LiveAct+ASR 28.3GB / GPU1=LiveAct+TTS 27.8GB（32GB 卡） |
-| API 全链路健康 | `/api/v1/health` 全 ready（precision=fp4, mock=false） |
+- 真实链路：STT（CPU FunASR/Paraformer）→ LLM（MiniMax）→ TTS（GPU1 Qwen3-TTS）→ FlashHead（GPU0）
+- 浏览器页面观察：对话流是否完整分段、播放是否对齐、DEBUG 时延瀑布是否正常
+- 验证音画同步（≤100ms），参照 `scripts/e2e_av_sync_check.py`
+
+### 5.5 演示路径（一个真正的演示行）
+
+```bash
+make -C /root/YunDollAi speech-up          # FunASR/Paraformer :10095 + Qwen3-TTS :10097（GPU1）
+make -C /root/YunDollAi flashhead-up       # FlashHead Lite :10099（GPU0，热启 90–180s）
+make -C /root/YunDollAi seed               # 幂等导入默认资产
+make -C /root/YunDollAi dev                # API 启动（轮询 10099 /health 至 ready）
+cd apps/web && npm run dev -- --host       # web 5173
+# 浏览器打开 http://127.0.0.1:5173，注册进入对话
+```
+
+## 5.H 废案（LiveAct FP4 反转历史归档，2026-08-01 作废）
+
+完整子步骤：
+
+| 子步 | 内容 | 状态 |
+| --- | --- | --- |
+| 5.0 | LiveAct 权重 54.7GB + wav2vec + conda env `liveact` | ✅ |
+| 5.1 | SageAttention v2.2.0 + lightx2v_kernel（sm_120a）+ flash-attn 2.8.3 wheel + SP 补丁（`LIVEACT_SP_ATTN=SAGE_AUTO`） | ✅ |
+| 5.2 | FP4 冒烟（单/双卡）：416×720 24fps，单卡 ≈5.6 FPS@31.7GB（贴顶），双卡 ≈11.7 FPS@25.3GB/卡 | ✅ |
+| 5.3 | 全基准矩阵 | ⏩ 降级 |
+| 5.4 | 服务化（127.0.0.1:10098 + RIFE×2 进关键路径） | ✅（c78367c） |
+| 5.5 | 端到端验收 + browser demo | ✅（2026-08-01 通过，但被 2026-08-01 用户反转） |
+
+服务化封装（仍可借鉴作 FlashHead 服务化起点）：① 每 job 清零 KV cache ② 块边界广播检查点 ③ 仅 rank0 写盘 ④ 输出无声视频（音频由上层 mux）⑤ 同参考图 CLIP/VAE 编码缓存 ⑥ GPU 端归一化到 uint8 ⑦ imageio 直写（绕开 diffusers uint8 回绕）⑧ 出帧数按音频时长定长（避免吞尾/外推）。
 
 ## 当前阻塞项（WAITING FOR USER / 外部条件）
 
 | # | 阻塞项 | 影响阶段 | 需要 |
 | --- | --- | --- | --- |
-| B5 | 缺少域名与 Cloudflare Tunnel 凭据 | 8 | 提供域名与 `CLOUDFLARE_TUNNEL_TOKEN`（用户明确暂缓） |
+| B5 | 域名 + Cloudflare Tunnel Token | 8 | `CLOUDFLARE_TUNNEL_TOKEN`（用户明确暂缓） |
+| B6 | **MiniMax API 完整配置**（新，2026-08-01） | 1 / 5 | 验证 key 有效 + 确认 base_url 是否为 OpenAI 兼容 + 选 model 名 + 选默认 temperature/reasoning_effort。当前已收到 key，待验证：base_url 暂用 `https://api.minimaxi.com/v1` 占位；LLM_MODEL / 端点 = 用户拍板后填 .env |
 
 ### 已解除
 
-- **B1（LiveAct 代码 LICENSE）✅ 2026-07-31 用户拍板解除**：仓库为**私有**，用途限定个人本地研发、学习、性能测试与个人 Demo，不公开分发、不商用——缺失的 LICENSE 不构成阻塞，可继续部署 SoulX-LiveAct（无需购买 License / License Key / 联网激活）。若未来转为公开发布再复核（issue [#13](https://github.com/Soul-AILab/SoulX-LiveAct/issues/13) 官方仍未回复，仓库根目录仍无 LICENSE 文件）。
-
-- **B2（内存/显存/磁盘）✅ 2026-07-31**：服务器扩容至 128GB 内存 + 双 RTX 5090（32GB×2）+ 500GB 磁盘。T5 CPU  offload、blocks CPU offload 内存占用无压力；双卡 bf16 KV 峰值 25.3GB/卡。
-
-- **B3（Provider 密钥）✅ 2026-07-31**：LLM 接 Kimi（kimi-k3，`reasoning_effort=low` 适配推理模型，真实链路首 token 2.78s）；STT/TTS 本地化 —— Qwen3-ASR-1.7B（:10096，transformers 后端）+ Qwen3-TTS-12Hz-1.7B-CustomVoice（:10097，9 预置音色），独立双 conda env（yundoll-asr / yundoll-tts，两包钉死不同 transformers 版本无法共存），双模型常驻 VRAM 9.7GB。`make speech-up` 启动。
-- **B4（授权素材）✅ 2026-07-31**：人物 = 用户提供照片 test01.png（`scripts/build_appearance_from_photo.py` 构建资产包，default_01 + 预置 test01）；声音 = Qwen3-TTS 官方预置音色 Serena（默认）/ Vivian（备用），试听文件为真实合成音（Apache-2.0 模型，授权链清晰）。
+- **B1（LiveAct 代码 LICENSE）✅ 2026-07-31**：仓库私有 + 个人本地研发/学习/Demo；FlashHead 与 LiveAct 同组织同源，许可证属性沿用同一用户拍板（不构成阻塞）。
+- **B2（内存/显存/磁盘）✅ 2026-07-31**：服务器扩容双 RTX 5090 + 128GB + 500GB。FlashHead Lite 比 LiveAct 更轻量。
+- **B3（Provider 密钥，Kimi 锁定）✅ 2026-07-31，2026-08-01 因换 MiniMax 重置**:Kimi 已走真实链路 10 轮。**2026-08-01 用户拍板换 MiniMax**：旧 Kimi key 与配置项保留作为回退配置（不删除），新链路改接 MiniMax；stage-1-report 暂不重跑，待 5.4 端到端一并复核。
+- **B4（授权素材）✅ 2026-07-31**：人物 = `scripts/build_appearance_from_photo.py` + 用户提供照片；声音 = Qwen3-TTS 官方预置音色（Apache-2.0）。
 
 ## 下一步
 
-执行阶段 5 子步骤 **5.5（端到端验收 = 演示）**：5.4 服务化已完成（2026-07-31，c78367c）——LiveAct 常驻进程 + 启动预热 + 127.0.0.1:10098 + RIFE×2 管线（fps12→24）均已落地并替换 mock provider，双卡共存实测健康。下一步浏览器端到端真实出片演示：用户语音 → ASR → Kimi → TTS → LiveAct 真实分段出片 → 播放，观察 DEBUG 时延瀑布与音画同步；演示后迭代优化（补基准矩阵、offload 档位、RIFE 档位、干扰实测），过程中每步与用户对齐防跑偏。演示路径：`make speech-up && make liveact-up && make seed && make dev` + `cd apps/web && npm run dev -- --host` → http://127.0.0.1:5173（等 liveact /health ready 后再开 API）。阶段 4（自定义照片与声音）在阶段 5 之后或并行择机：声音克隆候选 = OmniVoice（0.8B，情感标签 [laughter]/[sigh] 等 + 3–10 秒零样本克隆，Apache-2.0，注意 vllm-omni bug #3954 会念出标签文本，须用官方仓库）vs Qwen3-TTS-Base，试听对比后选型；LiveAct 出片固定 416×720 竖版（官方规格），自定义照片管线设计接受此前提。
-
-真实链路演示（全 Provider 就绪）：`make speech-up && make seed && make dev` + `cd apps/web && npm run dev`，浏览器打开 http://127.0.0.1:5173 注册即达对话页，可走完整语音对话（STT→Kimi→TTS→mock LiveAct 出片）。
+执行新阶段 5 的 **5.0 子步**：下载 FlashHead Lite 权重 + 建 env + 单卡冒烟。5.0.c 通过后开 5.1（服务化）。FlashHead 工作流跑顺后做端到端演示（5.4）。阶段 4 在阶段 5 之后或并行择机。Kimi → MiniMax 的切换（BL6）独立、不依赖阶段 5 推进，但端到端验收应一并做。

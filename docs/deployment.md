@@ -2,25 +2,26 @@
 
 > 对应《数字人女友项目V1.0》§13。RTX 5090 PC 既是开发机也是演示服务器。
 
-## 1. 环境隔离
+## 1. 环境隔离（2026-08-01 重置）
 
 ```text
-conda env: yundoll     → api / orchestrator / media / image_pipeline（Python 3.12）
-conda env: yundoll-asr → Qwen3-ASR-1.7B STT 微服务（127.0.0.1:10096，transformers==4.57.6）
-conda env: yundoll-tts → Qwen3-TTS-12Hz-1.7B-CustomVoice 微服务（127.0.0.1:10097，transformers==4.57.3）
-conda env: liveact     → SoulX-LiveAct（Python 3.10，官方锁定 requirements）
-Docker Compose       → web / api / redis / caddy
+conda env: yundoll           → api / orchestrator / media / image_pipeline（Python 3.12）
+conda env: yundoll-funasr    → FunASR Paraformer STT（CPU 推理，127.0.0.1:10095）
+conda env: yundoll-tts       → Qwen3-TTS-12Hz-1.7B-CustomVoice 微服务（127.0.0.1:10097，GPU1，transformers==4.57.3）
+conda env: flashhead         → SoulX-FlashHead Lite（Python 3.10，torch==2.7.1+cu128；GPU0 单卡独占）
+Docker Compose             → web / api / redis / caddy
 ```
 
-> ASR/TTS 必须分属两个 env：qwen-asr 与 qwen-tts 分别钉死 transformers==4.57.6 / ==4.57.3，无法共存。
+> 取代 2026-07-31 的 yundoll-asr：旧 Qwen3-ASR（transformers 4.57.6）改走 FunASR/Paraformer（funasr pip 包，CPU 推理）；yundoll-asr env 退役，权重以 .tar.zst 归档，保留 30 天回退窗口。
+> yundoll-tts 不变；flashhead 取代 liveact env。
 
 ## 2. 启动顺序（开机自启）
 
 ```text
 Ubuntu 启动
   → docker compose up -d（redis + api + web + caddy）
-  → systemd: yundoll-asr.service + yundoll-tts.service（阶段8 落地，开发期用 `make speech-up`）
-  → systemd: yundoll-liveact.service（加载模型 → 固定素材预热）
+  → systemd: yundoll-funasr.service + yundoll-tts.service（阶段8 落地，开发期用 `make speech-up`）
+  → systemd: yundoll-flashhead.service（加载模型 → 固定素材预热；GPU0 单卡）
   → /api/v1/health 返回 ready
   → 网页允许开始会话
 ```
@@ -55,7 +56,11 @@ Internet → Cloudflare DNS/WAF → Cloudflare Tunnel（仅出站）
 
 ```bash
 redis-server --daemonize yes
-make speech-up               # Qwen3-ASR :10096 + Qwen3-TTS :10097（日志在 data/logs/）
-make seed && make dev          # api :8000
-cd apps/web && npm run dev     # web :5173（代理 /api 与 /ws 到 8000）
+make speech-up                  # FunASR Paraformer :10095（CPU） + Qwen3-TTS :10097（GPU1）
+make flashhead-up              # FlashHead Lite :10099（GPU0，预热 2-3 分钟）
+make seed && make dev            # api :8000（启动时轮询 10099 /health 至 ready）
+cd apps/web && npm run dev -- --host    # web :5173（必须 --host 才绑 0.0.0.0）
 ```
+
+> 演示路径：speech-up → flashhead-up → **等 `:10099/health` ready** → seed → dev → vite。
+> LiveAct 旧 `liveact-up/down` 在 Makefile 保留为 deprecated（绑 :10098），仅在对照基准时使用，不进生产路径。

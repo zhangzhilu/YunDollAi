@@ -66,7 +66,7 @@ Base URL：`{APP_BASE_URL}/api/v1`。除 `/auth/login` 与 `/health*` 外均需 
 | DELETE | `/sessions/{id}` | 结束会话 |
 | GET | `/health` | 总健康（默认资产未 READY → `degraded`） |
 | GET | `/health/default-assets` | 默认资产文件/哈希/解码自检 |
-| GET | `/health/liveact` | Worker 预热状态 |
+| GET | `/health/flashhead` | FlashHead Worker 预热状态（2026-08-01 取代 `/health/liveact`） |
 | GET | `/health/speech` | 语音链路状态 |
 | GET | `/metrics` | 运行指标 |
 

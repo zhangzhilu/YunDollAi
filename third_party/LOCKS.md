@@ -7,10 +7,11 @@
 | 仓库 | URL | Commit SHA | 锁定日期 | 许可证 | 本地补丁 |
 | --- | --- | --- | --- | --- | --- |
 | speech-to-speech | https://github.com/huggingface/speech-to-speech | `c49a249921c80ae02cf43f395876b562483621d2` (2026-07-30) | 2026-07-30 | Apache-2.0（仓库内 LICENSE） | 无 |
-| SoulX-LiveAct | https://github.com/Soul-AILab/SoulX-LiveAct | `ac8579b907756f228e975922a5159765c93c6a34` (2026-06-15) | 2026-07-30 | ⚠️ **仓库根目录无 LICENSE 文件** | ① `model_memory_sp.py`：SP 注意力后端改 `LIVEACT_SP_ATTN` 环境变量可选（默认仍 `SAGE_FP8_SM90`）；sm_120 必须 `SAGE_AUTO`（2026-07-31，见下） |
-| SageAttention（LiveAct 依赖） | https://github.com/thu-ml/SageAttention | `eb615cf6cf4d` = tag `v2.2.0`（LiveAct README 指定版本） | 2026-07-31 | 待核验 | 无 |
-| LightX2V（lightx2v_kernel + LightVAE） | https://github.com/ModelTC/LightX2V | `6fb7c1362b89`（main，2026-07-31 浅克隆） | 2026-07-31 | Apache-2.0（仓库内 LICENSE） | 无 |
-| cutlass（lightx2v_kernel 编译依赖） | https://github.com/NVIDIA/cutlass | `f94ec46f4f63`（main，2026-07-31 浅克隆，仅作头文件/源码依赖不入库） | 2026-07-31 | BSD-3-Clause | 无 |
+| **SoulX-FlashHead**（2026-08-01 主路径） | https://github.com/Soul-AILab/SoulX-FlashHead | 待定（执行 5.0.a 时锁定；同 Soul-AILab 组织，沿用 B1 解除） | 2026-08-01 | 仓库根无 LICENSE；HF 模型卡 Apache-2.0 | 无（仅锁 Lite model） |
+| ~~SoulX-LiveAct~~（2026-08-01 反转后归档） | https://github.com/Soul-AILab/SoulX-LiveAct | `ac8579b907756f228e975922a5159765c93c6a34` (2026-06-15) | 2026-07-30（已废） | ⚠️ 仓库根目录无 LICENSE；HF Apache-2.0 | ① `model_memory_sp.py`：SP 注意力后端改 `LIVEACT_SP_ATTN` 环境变量可选 |
+| SageAttention（FlashHead 沿用） | https://github.com/thu-ml/SageAttention | `eb615cf6cf4d` = tag `v2.2.0` | 2026-07-31 | 待核验 | 无 |
+| ~~LightX2V~~（LiveAct 专用，2026-08-01 归档） | https://github.com/ModelTC/LightX2V | `6fb7c1362b89`（main，2026-07-31 浅克隆） | 2026-07-31 | Apache-2.0 | 无 |
+| ~~cutlass~~（LiveAct 专用依赖，2026-08-01 归档） | https://github.com/NVIDIA/cutlass | `f94ec46f4f63`（main） | 2026-07-31 | BSD-3-Clause | 无 |
 
 ### FP4 编译要点（2026-07-31 实测锁定）
 
@@ -31,10 +32,14 @@
 
 | 模型 | 来源 | 许可证/协议 | 状态 |
 | --- | --- | --- | --- |
-| SoulX-LiveAct (18B: 14B Wan2.1 + 4B audio) | https://huggingface.co/Soul-AILab/LiveAct （魔搭镜像：https://modelscope.cn/models/Soul-AILab/LiveAct ） | HF 模型卡片标注 Apache-2.0（2026-07-29 核实，见 issue #13 评论） | ✅ 已下载（魔搭，`data/models/LiveAct/`） |
-| chinese-wav2vec2-base | https://huggingface.co/TencentGameMate/chinese-wav2vec2-base （魔搭镜像同名） | 待核验（HF 模型卡片） | ✅ 已下载（魔搭，`data/models/chinese-wav2vec2-base/`） |
-| Practical-RIFE v4.26（flownet.pkl） | https://huggingface.co/hzwer/RIFE （GitHub: hzwer/Practical-RIFE；LightX2V `tools/download_rife.py` 内置同一地址） | MIT | ✅ 已下载（`data/models/RIFE/v4.26/flownet.pkl`，24,636,301 B，198/198 键带 `module.` 前缀，与 LightX2V RIFEWrapper 的 convert(rank=-1) 匹配） |
-| Qwen3-TTS（可选本地 TTS） | https://github.com/QwenLM/Qwen3-TTS | 待核验 | 未引入 |
+| **SoulX-FlashHead-1_3B/Model_Lite**（2026-08-01 主路径） | https://huggingface.co/Soul-AILab/SoulX-FlashHead-1_3B/tree/main/Model_Lite | HF 模型卡 Apache-2.0 | ⬜ 待下载（5.0.a） |
+| ~~SoulX-LiveAct (18B: 14B Wan2.1 + 4B audio)~~ | https://huggingface.co/Soul-AILab/LiveAct （魔搭镜像：https://modelscope.cn/models/Soul-AILab/LiveAct ） | HF 模型卡片标注 Apache-2.0 | ✅ 已下载（魔搭，`data/models/LiveAct/`，2026-08-01 归档；保留 30 天回退窗口） |
+| **wav2vec2-base-960h**（FlashHead 默认） | https://huggingface.co/facebook/wav2vec2-base-960h | Apache-2.0 | ⬜ 待下载（5.0.a；替换旧 chinese-wav2vec2-base） |
+| ~~chinese-wav2vec2-base~~ | https://huggingface.co/TencentGameMate/chinese-wav2vec2-base | 待核验 | ✅ 已下载；2026-08-01 起归档（保留 30 天） |
+| Practical-RIFE v4.26（flownet.pkl） | https://huggingface.co/hzwer/RIFE （GitHub: hzwer/Practical-RIFE；LightX2V `tools/download_rife.py` 内置同一地址） | MIT | ✅ 已下载（`data/models/RIFE/v4.26/flownet.pkl`）；FlashHead Lite 不强依赖（feature flag 默认关闭） |
+| Qwen3-TTS-12Hz-1.7B-CustomVoice | https://github.com/QwenLM/Qwen3-TTS（HuggingFace: Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice） | Apache-2.0 | ✅ 已在 10097 常驻（GPU1） |
+| FunASR Paraformer-zh | https://github.com/modelscope/FunASR （HuggingFace 同名） | MIT | ⬜ 待下载（5.0 改造后引入，本地 CPU 推理） |
+| Qwen3-ASR-1.7B（回退） | https://huggingface.co/Qwen/Qwen3-ASR-1.7B | Apache-2.0 | ⬜ 暂不下载（FunASR 即新默认，仅在 ASR_BACKEND=qwen 时下载） |
 
 ## 服务化封装（阶段 5.4，`services/liveact_worker/server.py` 对 generate.py@ac8579b 的移植偏离）
 
@@ -46,21 +51,22 @@
 2. ~~实施约束（《数字人女友项目V1.0》停止规则）：许可证不明确时必须停止并报告。~~ **2026-07-31 用户拍板解除（B1）**：仓库私有、用途限定个人本地研发/学习/性能测试/个人 Demo，不构成阻塞；若未来转公开发布再复核（详见 docs/implementation-plan.md「已解除」）。
 3. 行动项进展（2026-07-31）：GitHub issue [#13](https://github.com/Soul-AILab/SoulX-LiveAct/issues/13) 已于 2026-07-29 追问，**官方未回复，issue 仍 open，仓库根目录仍无 LICENSE**。
 
-## 官方基准参数（锁定 Commit `ac8579b` 的 README，单卡 RTX 5090 FP8 路径）
+## 官方基准参数（**2026-08-01 切换 FlashHead Lite**）
+
+### FlashHead Lite（主路径）
+
+官方 `inference_script_single_gpu_lite.sh`：
 
 ```bash
-USE_CHANNELS_LAST_3D=1 CUDA_VISIBLE_DEVICES=0 \
-python generate.py \
-    --size 416*720 \
-    --ckpt_dir MODEL_PATH \
-    --wav2vec_dir chinese-wav2vec2-base \
-    --fps 24 \
-    --input_json examples/example.json \
-    --fp8_kv_cache \
-    --block_offload \
-    --t5_cpu
+CUDA_VISIBLE_DEVICES=0 \
+python inference_script_single_gpu_lite.sh
+# Single GPU — Model_Lite. Real-time on single RTX-4090 (up to 3 concurrent)
 ```
 
-依赖（官方 requirements.txt 锁定）：torch==2.8.0、torchaudio==2.8.0、torchvision==0.23.0、diffusers>=0.31.0、transformers>=4.49.0、xfuser==0.4.5、moviepy==1.0.3、decord、SageAttention（源码安装）、SoX（conda-forge）。环境：独立 conda env `liveact`，Python 3.10。
+依赖（按官方 README）：torch==2.7.1 + cu128、transformers（>=4.x）、diffusers、FFmpeg（apt 或 conda-forge）、flash_attn==2.8.0.post2、SageAttention==2.2.0（可选）。conda env `flashhead`，Python 3.10。
 
-官方实测：单张 RTX 5090（FP8 KV Cache + CPU Model Offloading）约 6 FPS；双 H100/H200 约 20 FPS（720×416 或 512×512）。2026-05-27 加入 RTX 5090 FP4 GEMM 支持，无官方端到端 FPS。
+**官方实测**（README Highlights）：Model_Lite 单卡 RTX-4090 ≈ 96 FPS（单路）或 ≥25 FPS（3 路并发）。RTX 5090 优于 4090（同代际性能差距约 1.3×），本机预期 ≈60-80 FPS 单路、≥30 FPS 3 路并发。FP4 量化需装自定义 kernel（后续阶段 5.2 实测）。
+
+### ~~LiveAct 路径（归档，2026-08-01 反转后仅供对照基准）~~
+
+~~单卡 RTX 5090（FP8 KV Cache + CPU Model Offloading）约 6 FPS；双 H100/H200 约 20 FPS（720×416 或 512×512）。2026-05-27 加入 RTX 5090 FP4 GEMM 支持，无官方端到端 FPS。~~

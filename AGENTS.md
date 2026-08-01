@@ -23,8 +23,9 @@
 - 并发运行多个 LiveAct 任务。
 - 在活跃会话中热切换人物/声音。
 - 为所有人物 × 声音组合预生成笛卡尔积视频。
-- 未通过官方 FP8 基准前启用 FP4；未经验证降低 LiveAct `--fps`。
-- 使用 FlashHead、RIFE（MVP）、LiveKit（MVP）。
+- 未通过官方精度基准（FP8 / FP4 等）前启用降精度；未经验证降低 FlashHead 档位。
+- 使用未经授权的第三方声音克隆 / 商用翻唱；商用必须取得对应授权。
+- LiveKit（MVP）、FlashHead-LiveAct（原被替代方案，阶段 5.5 已废弃）。
 - 克隆未获授权的第三方声音。
 
 ## 技术栈（锁定）
@@ -33,10 +34,10 @@
 | --- | --- |
 | 前端 | React 18 + TypeScript + Vite + AudioWorklet + 原生 WebSocket + 双 HTMLVideoElement |
 | 后端 | FastAPI + Pydantic v2 + SQLAlchemy 2 + Alembic + SQLite + Redis + JWT + Argon2 |
-| 语音 | Silero VAD、STT Provider、OpenAI 兼容流式 LLM、TTS Provider |
-| 数字人 | SoulX-LiveAct（FP8 KV Cache + Block Offload + T5 CPU，官方 RTX 5090 路径） |
+| 语音 | Silero VAD、STT Provider（FunASR Paraformer，CPU）、OpenAI 兼容流式 LLM、TTS Provider（Qwen3-TTS @ GPU1） |
+| 数字人 | **SoulX-FlashHead Lite**（单卡 GPU0 FP4 + SageAttention；T5/Wav2Vec CPU offload；flash-attn 2.8.x；2026-08-01 用户拍板从 LiveAct 反转，本轮总决策） |
 | 媒体 | FFmpeg + ffprobe，MP4 / H.264 / AAC 192k / 48kHz / 24fps |
-| 部署 | Docker Compose（web/api/redis/caddy）+ systemd（speech/liveact worker）+ Cloudflare Tunnel |
+| 部署 | Docker Compose（web/api/redis/caddy）+ systemd（speech/flashhead worker）+ Cloudflare Tunnel |
 
 ## 分阶段门禁
 
@@ -47,11 +48,11 @@
 | 2 | 默认角色与资产目录 | 空库 Seed 可直接对话；Seed 幂等；默认唯一；文件缺失健康检查失败 |
 | 3 | 网页与选择业务 | 桌面/手机麦克风；原子选择回滚；活跃会话写 pending |
 | 4 | 自定义照片与声音 | 不合格输入结构化错误；失败不影响当前角色；删除先切默认 |
-| 5 | LiveAct 官方 FP8 基准 | 无 OOM/CUDA 错误；30 分钟稳定；报告真实 FPS |
+| 5 | FlashHead Lite 服务化与基准 | 无 OOM/CUDA 错误；30 分钟稳定；GPU0 单卡独占；真实 FPS / 首段延迟 |
 | 6 | 状态素材与短句媒体 | 同一 WAV 驱动与播放；音画差 ≤100ms（ffprobe 自动校验） |
 | 7 | 完整状态机 | 停话即反馈；旧 generation_id 永不播放；资产故障回退默认 |
 | 8 | 公网发布 | 外部手机/电脑登录、选择角色并完整对话 |
-| 9 | 实验优化 | 不破坏稳定 FP8；独立基准与回退 |
+| 9 | 实验优化 | 不破坏 FlashHead Lite 稳定基准；独立基准与回退 |
 
 每阶段必须：输出 `docs/stages/stage-N-report.md`（模板见下）、更新 `docs/implementation-plan.md`、运行已有全部测试。失败必须修复或停止报告。
 
