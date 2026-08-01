@@ -118,6 +118,19 @@ class RemoteSTTProvider(STTProvider):
 def create_stt_provider(config: STTConfig) -> STTProvider:
     if config.provider == "mock":
         return MockSTTProvider(config)
+    if config.provider == "paraformer-local":
+        # 2026-08-01：FunASR Paraformer 走本地 HTTP 微服务 :10095；复用通用 RemoteSTTProvider，
+        # base_url 用 settings.funasr_server_url 而非 STT_BASE_URL（避免与旧 Qwen3-ASR 配置冲突）。
+        from packages.config.settings import get_settings
+
+        s = get_settings()
+        cfg = STTConfig(
+            provider="paraformer-local",
+            language=config.language,
+            base_url=s.funasr_server_url,
+            api_key="",
+        )
+        return RemoteSTTProvider(cfg)
     if config.provider in {"remote", "paraformer", "openai_compatible"}:
         return RemoteSTTProvider(config)
     raise ValueError(f"未知 STT provider: {config.provider}")

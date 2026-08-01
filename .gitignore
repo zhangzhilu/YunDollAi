@@ -25,6 +25,7 @@ apps/admin/dist/
 data/**/*
 !data/**/.gitkeep
 third_party/SoulX-LiveAct/
+third_party/SoulX-FlashHead/
 third_party/speech-to-speech/
 third_party/LightX2V/
 third_party/SageAttention/
