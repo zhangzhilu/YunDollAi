@@ -1,4 +1,4 @@
-"""单轮媒体生产：分段 → TTS → LiveAct → Mux → ffprobe → 通知（§7.3、§9）。
+"""单轮媒体生产：分段 → TTS → FlashHead → Mux → ffprobe → 通知（§7.3、§9；2026-08-01 引擎切到 FlashHead Lite）。
 
 每个 segment 都是独立 generation；任何步骤前都校验 generation 仍有效，
 旧 generation 的媒体立即删除，严禁发送给浏览器（§10.4）。
@@ -15,7 +15,7 @@ from packages.contracts.enums import SessionState
 from packages.contracts.errors import AppError
 from packages.logging.logging import get_logger
 from packages.metrics.metrics import measure, registry
-from services.liveact_worker.worker import LiveActJob
+from services.flashhead_worker.worker import FlashHeadJob
 from services.media.mux import mux_response
 from services.media.validate import MediaValidationError, validate_media
 from services.speech.emotion import EmotionPlanner
@@ -62,7 +62,7 @@ class SegmentMediaProducer:
         generation_id: str,
         *,
         tts_ms: float | None,
-        liveact_ms: float | None = None,
+        flashhead_ms: float | None = None,
         rife_ms: float | None = None,
         encode_ms: float | None = None,
         error: str | None = None,
@@ -70,6 +70,8 @@ class SegmentMediaProducer:
         """分段时延分解事件（DEBUG 瀑布图数据源；Network/Browser 段由前端 canplay 补测）。
 
         成功与失败路径都必发：故障轮次正是瀑布图的排障现场，不许空白（§15.2）。
+        字段名沿用历史 `flashhead_ms` 旧名 `liveact_ms`：DEBUG 端按字符串兼容消费，
+        AGENTS 历史约束——保持 schema 兼容以免外部监控断流。
         """
         rt = self.runtime
         e2e_ms = None
@@ -84,7 +86,7 @@ class SegmentMediaProducer:
                 stt_ms=rt._turn_stt_ms,
                 llm_ms=self._seg_llm_ms,
                 tts_ms=tts_ms,
-                liveact_ms=liveact_ms,
+                liveact_ms=flashhead_ms,  # 字段保留 `liveact_ms` 兼容旧 DEBUG
                 rife_ms=rife_ms,
                 encode_ms=encode_ms,
                 e2e_ready_ms=e2e_ms,
@@ -109,8 +111,8 @@ class SegmentMediaProducer:
             if not rt.is_generation_active(generation_id):
                 return self._cleanup(generation_id, audio.wav_path)
 
-            # 2) LiveAct（会话快照锁定的 reference_image + 同一份 WAV）
-            job = LiveActJob(
+            # 2) FlashHead（会话快照锁定的 reference_image + 同一份 WAV）
+            job = FlashHeadJob(
                 reference_image=Path(rt.snapshot["reference_image_path"]),
                 tts_wav=audio.wav_path,
                 prompt=self.emotion_planner.liveact_prompt(plan),
@@ -118,27 +120,28 @@ class SegmentMediaProducer:
                 turn_id=self.turn_id,
                 generation_id=generation_id,
                 out_dir=out_dir,
-                timeout_s=rt.settings.liveact_job_timeout_seconds,
-                precision=rt.settings.liveact_precision,
+                timeout_s=rt.settings.flashhead_job_timeout_seconds,
+                fps=rt.settings.flashhead_fps,
+                size=rt.settings.flashhead_size,
             )
             result = await rt.worker.generate(job)
             if result.status != "success" or result.video_no_audio is None:
                 if result.status == "cancelled":
                     return
                 logger.warning(
-                    "liveact.failed", generation=generation_id, status=result.status, error=result.error_code
+                    "flashhead.failed", generation=generation_id, status=result.status, error=result.error_code
                 )
                 await self._send_timings(
                     generation_id,
                     tts_ms=tts_ms,
-                    liveact_ms=result.metrics.get("liveact_ms"),
+                    flashhead_ms=result.metrics.get("flashhead_ms"),
                     rife_ms=result.metrics.get("rife_ms") or None,
-                    error=result.error_code or f"LIVEACT_{result.status.upper()}",
+                    error=result.error_code or f"FLASHHEAD_{result.status.upper()}",
                 )
                 return
             if not rt.is_generation_active(generation_id):
                 return self._cleanup(generation_id, result.video_no_audio)
-            registry.observe_latency("liveact_ms", result.metrics.get("liveact_ms", 0))
+            registry.observe_latency("flashhead_ms", result.metrics.get("flashhead_ms", 0))
 
             # 3) Mux：同一份 TTS WAV + 无声视频 → MP4（PTS 从 0）
             t0 = time.perf_counter()
@@ -150,7 +153,7 @@ class SegmentMediaProducer:
             # 4) ffprobe 校验（≤100ms，失败不得发送）
             t0 = time.perf_counter()
             try:
-                report = await validate_media(response_mp4, expected_fps=float(rt.settings.liveact_fps))
+                report = await validate_media(response_mp4, expected_fps=float(rt.settings.flashhead_fps))
             except MediaValidationError as exc:
                 registry.incr("segment_dropped_total")  # 丢段：回答会少一句，必须在指标里可见
                 logger.error("media.validate.failed", generation=generation_id, errors=exc.report.errors)
@@ -158,7 +161,7 @@ class SegmentMediaProducer:
                 await self._send_timings(
                     generation_id,
                     tts_ms=tts_ms,
-                    liveact_ms=result.metrics.get("liveact_ms"),
+                    flashhead_ms=result.metrics.get("flashhead_ms"),
                     rife_ms=result.metrics.get("rife_ms") or None,
                     # validate_ms 此时尚未赋值（校验失败才进这里）——现场实测，勿引用未赋值变量
                     encode_ms=mux_ms + (time.perf_counter() - t0) * 1000,
@@ -185,7 +188,7 @@ class SegmentMediaProducer:
             await self._send_timings(
                 generation_id,
                 tts_ms=tts_ms,
-                liveact_ms=result.metrics.get("liveact_ms"),
+                flashhead_ms=result.metrics.get("flashhead_ms"),
                 rife_ms=result.metrics.get("rife_ms") or None,
                 encode_ms=mux_ms + validate_ms,
             )

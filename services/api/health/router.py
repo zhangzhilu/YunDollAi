@@ -16,14 +16,14 @@ router = APIRouter(prefix="/health", tags=["health"])
 async def health(session: AsyncSession = Depends(get_session)) -> dict:
     appearance = await checks.check_default_appearance(session)
     voice = await checks.check_default_voice(session)
-    liveact = await checks.check_liveact()
+    flashhead = await checks.check_flashhead()
     speech = await checks.check_speech()
     settings = get_settings()
 
     core_ready = appearance["status"] == "ready" and voice["status"] == "ready"
     if not core_ready:
         status = "not_ready" if settings.require_default_assets_ready else "degraded"
-    elif liveact["status"] != "ready" or speech["status"] != "ready":
+    elif flashhead["status"] != "ready" or speech["status"] != "ready":
         status = "degraded"
     else:
         status = "ready"
@@ -31,13 +31,15 @@ async def health(session: AsyncSession = Depends(get_session)) -> dict:
     return {
         "api": "ready",
         "speech": speech["status"],
-        "liveact": liveact["status"],
+        "flashhead": flashhead["status"],
+        # 旧字段保留（兼容旧前端消费者）
+        "liveact": flashhead["status"],
         "default_appearance": appearance["status"],
         "default_voice": voice["status"],
         "catalog": "ready" if core_ready else "not_ready",
         "gpu_busy": False,
         "active_session": None,
-        "precision": settings.liveact_precision,
+        "precision": f"flashhead/{settings.flashhead_model_type}",
         "status": status,
     }
 
@@ -49,8 +51,15 @@ async def default_assets(session: AsyncSession = Depends(get_session)) -> dict:
     return {"appearance": appearance, "voice": voice}
 
 
+@router.get("/flashhead")
+async def flashhead() -> dict:
+    """FlashHead Lite Worker 健康（2026-08-01 主路径）。"""
+    return await checks.check_flashhead()
+
+
 @router.get("/liveact")
 async def liveact() -> dict:
+    """LiveAct 旧 Worker 健康检查（2026-08-01 归档；仅对照基准时使用）。"""
     return await checks.check_liveact()
 
 

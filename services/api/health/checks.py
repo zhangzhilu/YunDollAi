@@ -112,11 +112,28 @@ async def check_default_voice(session: AsyncSession) -> dict:
 
 
 async def check_liveact() -> dict:
-    """LiveAct Worker 状态（mock 模式直接 ready；真实模式由 Worker 心跳写入）。"""
+    """LiveAct Worker 状态（mock 模式直接 ready；真实模式由 Worker 心跳写入；2026-08-01 归档，仅对照基准）。"""
     settings = get_settings()
     if settings.liveact_mock:
-        return {"status": "ready", "mode": "mock"}
+        return {"status": "ready", "mode": "mock", "deprecated": True}
     heartbeat = Path("data/cache/liveact_heartbeat.json")
+    if not heartbeat.exists():
+        return {"status": "warming_up", "deprecated": True, "problems": ["Worker 心跳不存在"]}
+    import json
+
+    try:
+        data = json.loads(heartbeat.read_text())
+    except json.JSONDecodeError:
+        return {"status": "not_ready", "deprecated": True, "problems": ["Worker 心跳文件损坏"]}
+    return {"status": "ready" if data.get("warmed_up") else "warming_up", "deprecated": True, "detail": data}
+
+
+async def check_flashhead() -> dict:
+    """FlashHead Lite Worker（2026-08-01 主路径）状态。"""
+    settings = get_settings()
+    if settings.flashhead_mock:
+        return {"status": "ready", "mode": "mock"}
+    heartbeat = Path("data/cache/flashhead_heartbeat.json")
     if not heartbeat.exists():
         return {"status": "warming_up", "problems": ["Worker 心跳不存在（模型加载/预热中或未启动）"]}
     import json
@@ -125,7 +142,11 @@ async def check_liveact() -> dict:
         data = json.loads(heartbeat.read_text())
     except json.JSONDecodeError:
         return {"status": "not_ready", "problems": ["Worker 心跳文件损坏"]}
-    return {"status": "ready" if data.get("warmed_up") else "warming_up", "detail": data}
+    return {
+        "status": "ready" if data.get("warmed_up") else "warming_up",
+        "model_type": data.get("model_type"),
+        "detail": data,
+    }
 
 
 async def check_speech() -> dict:

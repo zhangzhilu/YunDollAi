@@ -31,7 +31,7 @@ def get_manager() -> OrchestratorManager:
     """惰性初始化全局 Orchestrator（Worker 单例：GPU 锁进程内唯一）。"""
     global _manager
     if _manager is None:
-        from services.liveact_worker.worker import create_worker
+        from services.flashhead_worker.worker import create_worker
 
         settings = get_settings()
         worker = create_worker(settings)

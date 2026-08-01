@@ -42,11 +42,15 @@ class Settings(BaseSettings):
     llm_temperature: float = 1.0  # kimi-k3 只允许 temperature=1
     llm_reasoning_effort: str = "low"  # 语音对话低延迟：kimi-k3 默认 max 会吃光 max_tokens 导致空回复
 
-    # STT
-    stt_provider: str = "paraformer"
+    # STT（FunASR Paraformer 默认；Qwen3-ASR 是 deprecated 回退）
+    stt_provider: str = "paraformer-local"
     stt_language: str = "zh-CN"
     stt_base_url: str = ""
     stt_api_key: str = ""
+    # FunASR 专用（仅 stt_provider=="paraformer-local" 生效）
+    funasr_model: str = "paraformer-zh"
+    funasr_model_revision: str = "v2.0.4"
+    funasr_server_url: str = "http://127.0.0.1:10095"
 
     # TTS
     tts_provider: str = "mock"
@@ -54,7 +58,23 @@ class Settings(BaseSettings):
     tts_api_key: str = ""
     tts_model: str = ""
 
-    # LiveAct
+    # FlashHead Lite（2026-08-01 主路径）
+    flashhead_repo_path: str = "third_party/SoulX-FlashHead"
+    flashhead_model_path: str = ""
+    flashhead_wav2vec_path: str = ""
+    flashhead_model_type: str = "lite"
+    flashhead_size: str = "512*512"  # 官方 Lite 输出 512×512（不是 416×720；上层 mux 时裁/加黑边）
+    flashhead_fps: int = 25
+    flashhead_block_offload: bool = True
+    flashhead_t5_cpu: bool = True
+    flashhead_job_timeout_seconds: int = 180
+    flashhead_mock: bool = False  # 无 GPU 环境下测试用假 Worker；生产必须 false
+    # 常驻服务（阶段 5.1，127.0.0.1:10099；模型常驻 + 启动预热，禁止冷启动）
+    flashhead_server_url: str = "http://127.0.0.1:10099"
+    flashhead_warmup_timeout_seconds: int = 900
+    flashhead_warmup_poll_seconds: float = 3.0
+
+    # LiveAct（2026-08-01 归档；保留 30 天回退窗口）
     liveact_repo_path: str = "third_party/SoulX-LiveAct"
     liveact_model_path: str = ""
     liveact_wav2vec_path: str = ""
@@ -65,10 +85,9 @@ class Settings(BaseSettings):
     liveact_t5_cpu: bool = True
     liveact_job_timeout_seconds: int = 180
     liveact_mock: bool = True  # 无 GPU 环境下测试用假 Worker；生产必须 false
-    # 常驻服务（阶段 5.4，127.0.0.1 端口模式；模型常驻 + 启动预热，禁止冷启动）
     liveact_server_url: str = "http://127.0.0.1:10098"
-    liveact_warmup_timeout_seconds: int = 900  # 模型装载 + torch.compile 预热上限
-    liveact_warmup_poll_seconds: float = 3.0  # /health 轮询间隔
+    liveact_warmup_timeout_seconds: int = 900
+    liveact_warmup_poll_seconds: float = 3.0
 
     # 资源限制
     max_active_gpu_jobs: int = 1
@@ -82,6 +101,8 @@ class Settings(BaseSettings):
     system_asset_root: str = "data/system_assets"
 
     # 实验 Feature Flag（默认全关）
+    flashhead_fp4_experimental: bool = False
+    flashhead_low_fps_experimental: bool = False
     liveact_fp4_experimental: bool = False
     liveact_low_fps_experimental: bool = False
     rife_interpolation_experimental: bool = False

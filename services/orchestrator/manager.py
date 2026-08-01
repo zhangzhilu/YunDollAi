@@ -12,7 +12,7 @@ from packages.contracts import events as ev
 from packages.contracts.enums import SessionState
 from packages.logging.logging import get_logger
 from packages.metrics.metrics import registry
-from services.liveact_worker.worker import LiveActWorker
+from services.flashhead_worker.worker import FlashHeadWorker
 from services.speech.llm import ConversationMemory, LLMProvider, Persona
 from services.speech.stt import STTProvider
 from services.speech.vad import BaseVad, VadConfig, VadEvent, create_vad
@@ -41,7 +41,7 @@ class SessionRuntime:
         stt: STTProvider,
         llm: LLMProvider,
         tts: TTSProvider,
-        worker: LiveActWorker,
+        worker: FlashHeadWorker,
     ) -> None:
         self.session_id = session_id
         self.snapshot = snapshot
@@ -170,7 +170,7 @@ class SessionRuntime:
             registry.observe_latency("client_canplay_ms", (time.perf_counter() - sent_at) * 1000)
 
     async def _run_turn(self, turn_id: str, user_text: str) -> None:
-        """LLM 分段 → 逐段 TTS → LiveAct → Mux → 校验 → 通知（每步校验 generation 有效性）。"""
+        """LLM 分段 → 逐段 TTS → FlashHead → Mux → 校验 → 通知（每步校验 generation 有效性）。"""
         from services.orchestrator.turn import SegmentMediaProducer
 
         await self._set_state(SessionState.PREPARING, turn_id=turn_id)
@@ -217,7 +217,7 @@ class SessionRuntime:
 class OrchestratorManager:
     """进程内会话运行时注册表（MVP 单 API 进程；多进程时迁移 Redis 状态）。"""
 
-    def __init__(self, settings: Settings, worker: LiveActWorker) -> None:
+    def __init__(self, settings: Settings, worker: FlashHeadWorker) -> None:
         self.settings = settings
         self.worker = worker
         self._runtimes: dict[str, SessionRuntime] = {}
