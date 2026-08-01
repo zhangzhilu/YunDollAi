@@ -135,3 +135,75 @@ async def check_speech() -> dict:
     if missing:
         return {"status": "degraded", "problems": [f"缺少 Provider 配置: {', '.join(missing)}"]}
     return {"status": "ready"}
+
+
+def _read_meminfo() -> dict:
+    """/proc/meminfo（kB）→ 总量/已用 GB 与占比；读不到返回空 dict。"""
+    try:
+        info: dict[str, int] = {}
+        with open("/proc/meminfo", encoding="utf-8") as fh:
+            for line in fh:
+                key, _, rest = line.partition(":")
+                fields = rest.split()
+                if fields:
+                    info[key] = int(fields[0])
+        total = info.get("MemTotal", 0)
+        used = max(0, total - info.get("MemAvailable", 0))
+        return {
+            "total_gb": round(total / 1048576, 1),
+            "used_gb": round(used / 1048576, 1),
+            "pct": round(used * 100.0 / total, 1) if total else 0.0,
+        }
+    except (OSError, ValueError):
+        return {}
+
+
+async def check_system() -> dict:
+    """系统资源快照（DEBUG 面板状态区）：CPU 核数、内存、磁盘、各 GPU 显存。
+
+    全部本地只读探测（/proc + shutil + nvidia-smi），不加第三方依赖；
+    任一来源失败只留空该部分，不阻塞其余指标。
+    """
+    import os
+    import shutil
+
+    disk = shutil.disk_usage("/")
+    result: dict = {
+        "cpu_count": os.cpu_count() or 0,
+        "mem": _read_meminfo(),
+        "disk": {
+            "total_gb": round(disk.total / 1073741824, 1),
+            "used_gb": round(disk.used / 1073741824, 1),
+            "pct": round(disk.used * 100.0 / disk.total, 1) if disk.total else 0.0,
+        },
+        "gpus": [],
+    }
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "nvidia-smi",
+            "--query-gpu=index,name,memory.total,memory.used",
+            "--format=csv,noheader,nounits",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=3)
+        if proc.returncode == 0:
+            gpus = []
+            for line in stdout.decode().strip().splitlines():
+                parts = [p.strip() for p in line.split(",")]
+                if len(parts) < 4:
+                    continue
+                total_mib, used_mib = float(parts[2]), float(parts[3])
+                gpus.append(
+                    {
+                        "index": int(parts[0]),
+                        "name": parts[1],
+                        "mem_total_mib": int(total_mib),
+                        "mem_used_mib": int(used_mib),
+                        "mem_pct": round(used_mib * 100.0 / total_mib, 1) if total_mib else 0.0,
+                    }
+                )
+            result["gpus"] = gpus
+    except (OSError, asyncio.TimeoutError):
+        pass  # 无 GPU 或驱动异常：gpus 留空
+    return result

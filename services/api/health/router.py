@@ -54,6 +54,12 @@ async def liveact() -> dict:
     return await checks.check_liveact()
 
 
+@router.get("/system")
+async def system() -> dict:
+    """系统资源快照：CPU/内存/磁盘/各 GPU 显存（DEBUG 面板状态区轮询用）。"""
+    return await checks.check_system()
+
+
 @router.get("/speech")
 async def speech() -> dict:
     return await checks.check_speech()
